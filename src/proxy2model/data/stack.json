@@ -1,0 +1,1452 @@
+{
+ "_about": "Stack signatures, read by core/stack.py. Regexes are matched case-insensitively; a capture group, when present, is the version.",
+ "categories": [
+  "Edge & CDN",
+  "Web server",
+  "Language & framework",
+  "Frontend",
+  "CMS & platform",
+  "API",
+  "Services"
+ ],
+ "header": [
+  [
+   "server",
+   "cloudflare",
+   "Cloudflare",
+   "Edge & CDN"
+  ],
+  [
+   "server",
+   "akamaighost|akamai",
+   "Akamai",
+   "Edge & CDN"
+  ],
+  [
+   "server",
+   "cloudfront",
+   "Amazon CloudFront",
+   "Edge & CDN"
+  ],
+  [
+   "server",
+   "\\bfastly\\b",
+   "Fastly",
+   "Edge & CDN"
+  ],
+  [
+   "server",
+   "netlify",
+   "Netlify",
+   "Edge & CDN"
+  ],
+  [
+   "server",
+   "vercel",
+   "Vercel",
+   "Edge & CDN"
+  ],
+  [
+   "server",
+   "sucuri",
+   "Sucuri",
+   "Edge & CDN"
+  ],
+  [
+   "server",
+   "nginx(?:/([\\d.]+))?",
+   "nginx",
+   "Web server"
+  ],
+  [
+   "server",
+   "apache(?:/([\\d.]+))?",
+   "Apache",
+   "Web server"
+  ],
+  [
+   "server",
+   "microsoft-iis(?:/([\\d.]+))?",
+   "IIS",
+   "Web server"
+  ],
+  [
+   "server",
+   "openresty(?:/([\\d.]+))?",
+   "OpenResty",
+   "Web server"
+  ],
+  [
+   "server",
+   "litespeed",
+   "LiteSpeed",
+   "Web server"
+  ],
+  [
+   "server",
+   "caddy",
+   "Caddy",
+   "Web server"
+  ],
+  [
+   "server",
+   "gunicorn(?:/([\\d.]+))?",
+   "Gunicorn",
+   "Web server"
+  ],
+  [
+   "server",
+   "uvicorn",
+   "Uvicorn",
+   "Web server"
+  ],
+  [
+   "server",
+   "kestrel",
+   "Kestrel",
+   "Web server"
+  ],
+  [
+   "server",
+   "envoy",
+   "Envoy",
+   "Web server"
+  ],
+  [
+   "server",
+   "jetty(?:\\(?([\\d.]+))?",
+   "Jetty",
+   "Web server"
+  ],
+  [
+   "server",
+   "tomcat",
+   "Apache Tomcat",
+   "Web server"
+  ],
+  [
+   "server",
+   "\\bcowboy\\b",
+   "Cowboy",
+   "Web server"
+  ],
+  [
+   "server",
+   "werkzeug(?:/([\\d.]+))?",
+   "Werkzeug",
+   "Web server"
+  ],
+  [
+   "server",
+   "phusion passenger",
+   "Passenger",
+   "Web server"
+  ],
+  [
+   "server",
+   "\\bgws\\b|\\besf\\b",
+   "Google Frontend",
+   "Edge & CDN"
+  ],
+  [
+   "server",
+   "amazons3",
+   "Amazon S3",
+   "Edge & CDN"
+  ],
+  [
+   "x-powered-by",
+   "php(?:/([\\d.]+))?",
+   "PHP",
+   "Language & framework"
+  ],
+  [
+   "x-powered-by",
+   "express",
+   "Express",
+   "Language & framework"
+  ],
+  [
+   "x-powered-by",
+   "asp\\.net",
+   "ASP.NET",
+   "Language & framework"
+  ],
+  [
+   "x-powered-by",
+   "next\\.js(?: ([\\d.]+))?",
+   "Next.js",
+   "Language & framework"
+  ],
+  [
+   "x-powered-by",
+   "servlet|jsp",
+   "Java Servlet",
+   "Language & framework"
+  ],
+  [
+   "x-powered-by",
+   "phusion passenger",
+   "Passenger",
+   "Web server"
+  ],
+  [
+   "x-powered-by",
+   "django",
+   "Django",
+   "Language & framework"
+  ],
+  [
+   "x-powered-by",
+   "flask",
+   "Flask",
+   "Language & framework"
+  ],
+  [
+   "x-powered-by",
+   "wp engine",
+   "WP Engine",
+   "CMS & platform"
+  ],
+  [
+   "x-aspnet-version",
+   "([\\d.]+)",
+   "ASP.NET",
+   "Language & framework"
+  ],
+  [
+   "x-aspnetmvc-version",
+   "([\\d.]+)",
+   "ASP.NET MVC",
+   "Language & framework"
+  ],
+  [
+   "x-generator",
+   "drupal(?: ([\\d.]+))?",
+   "Drupal",
+   "CMS & platform"
+  ],
+  [
+   "x-generator",
+   "wordpress(?: ([\\d.]+))?",
+   "WordPress",
+   "CMS & platform"
+  ],
+  [
+   "x-generator",
+   "joomla",
+   "Joomla",
+   "CMS & platform"
+  ],
+  [
+   "x-drupal-cache",
+   ".",
+   "Drupal",
+   "CMS & platform"
+  ],
+  [
+   "x-shopify-stage",
+   ".",
+   "Shopify",
+   "CMS & platform"
+  ],
+  [
+   "x-wix-request-id",
+   ".",
+   "Wix",
+   "CMS & platform"
+  ],
+  [
+   "x-vercel-id",
+   ".",
+   "Vercel",
+   "Edge & CDN"
+  ],
+  [
+   "x-nf-request-id",
+   ".",
+   "Netlify",
+   "Edge & CDN"
+  ],
+  [
+   "cf-ray",
+   ".",
+   "Cloudflare",
+   "Edge & CDN"
+  ],
+  [
+   "x-amz-cf-id",
+   ".",
+   "Amazon CloudFront",
+   "Edge & CDN"
+  ],
+  [
+   "x-akamai-transformed",
+   ".",
+   "Akamai",
+   "Edge & CDN"
+  ],
+  [
+   "x-azure-ref",
+   ".",
+   "Azure Front Door",
+   "Edge & CDN"
+  ],
+  [
+   "x-fastly-request-id",
+   ".",
+   "Fastly",
+   "Edge & CDN"
+  ],
+  [
+   "x-github-request-id",
+   ".",
+   "GitHub Pages",
+   "Edge & CDN"
+  ],
+  [
+   "x-sucuri-id",
+   ".",
+   "Sucuri",
+   "Edge & CDN"
+  ],
+  [
+   "x-served-by",
+   "cache-",
+   "Fastly",
+   "Edge & CDN"
+  ],
+  [
+   "via",
+   "varnish",
+   "Varnish",
+   "Edge & CDN"
+  ],
+  [
+   "via",
+   "cloudfront",
+   "Amazon CloudFront",
+   "Edge & CDN"
+  ]
+ ],
+ "header_name": [
+  [
+   "^x-akamai",
+   "Akamai",
+   "Edge & CDN"
+  ],
+  [
+   "^x-drupal-",
+   "Drupal",
+   "CMS & platform"
+  ],
+  [
+   "^x-litespeed-cache",
+   "LiteSpeed",
+   "Web server"
+  ],
+  [
+   "^x-iinfo$",
+   "Imperva",
+   "Edge & CDN"
+  ],
+  [
+   "^x-envoy-",
+   "Envoy",
+   "Web server"
+  ],
+  [
+   "^x-kong-",
+   "Kong",
+   "API"
+  ],
+  [
+   "^x-amzn-requestid$",
+   "AWS API Gateway",
+   "API"
+  ],
+  [
+   "^x-goog-",
+   "Google Cloud",
+   "Edge & CDN"
+  ],
+  [
+   "^fly-request-id$",
+   "Fly.io",
+   "Edge & CDN"
+  ],
+  [
+   "^x-pantheon-",
+   "Pantheon",
+   "CMS & platform"
+  ],
+  [
+   "^x-wp-total$",
+   "WordPress REST API",
+   "API"
+  ],
+  [
+   "^x-hubspot-",
+   "HubSpot CMS",
+   "CMS & platform"
+  ],
+  [
+   "^x-wpe-",
+   "WP Engine",
+   "CMS & platform"
+  ],
+  [
+   "^x-kinsta-cache$",
+   "Kinsta",
+   "CMS & platform"
+  ]
+ ],
+ "cookie": [
+  [
+   "^PHPSESSID$",
+   "PHP",
+   "Language & framework"
+  ],
+  [
+   "^JSESSIONID$",
+   "Java",
+   "Language & framework"
+  ],
+  [
+   "^ASP\\.NET_SessionId$|^\\.ASPXAUTH$",
+   "ASP.NET",
+   "Language & framework"
+  ],
+  [
+   "^laravel_session$",
+   "Laravel",
+   "Language & framework"
+  ],
+  [
+   "^csrftoken$|^django_language$",
+   "Django",
+   "Language & framework"
+  ],
+  [
+   "^connect\\.sid$",
+   "Express",
+   "Language & framework"
+  ],
+  [
+   "^rack\\.session$",
+   "Rack",
+   "Language & framework"
+  ],
+  [
+   "^_rails|^_session_id$",
+   "Ruby on Rails",
+   "Language & framework"
+  ],
+  [
+   "^wordpress_|^wp-settings",
+   "WordPress",
+   "CMS & platform"
+  ],
+  [
+   "^_shopify_",
+   "Shopify",
+   "CMS & platform"
+  ],
+  [
+   "^__cf_bm$|^cf_clearance$|^__cfduid$",
+   "Cloudflare",
+   "Edge & CDN"
+  ],
+  [
+   "^AWSALB|^AWSELB",
+   "AWS Load Balancer",
+   "Edge & CDN"
+  ],
+  [
+   "^BIGipServer|^TS[0-9a-f]{8}",
+   "F5 BIG-IP",
+   "Edge & CDN"
+  ],
+  [
+   "^NSC_",
+   "Citrix NetScaler",
+   "Edge & CDN"
+  ],
+  [
+   "^incap_ses|^visid_incap",
+   "Imperva",
+   "Edge & CDN"
+  ],
+  [
+   "^ak_bmsc$|^bm_sz$",
+   "Akamai",
+   "Edge & CDN"
+  ],
+  [
+   "^\\.AspNetCore\\.",
+   "ASP.NET Core",
+   "Language & framework"
+  ],
+  [
+   "^ci_session$",
+   "CodeIgniter",
+   "Language & framework"
+  ],
+  [
+   "^SESS[0-9a-f]{32}$",
+   "Drupal",
+   "CMS & platform"
+  ],
+  [
+   "^__Host-next-auth|^next-auth\\.",
+   "NextAuth.js",
+   "Language & framework"
+  ],
+  [
+   "^ARRAffinity$",
+   "Azure App Service",
+   "Edge & CDN"
+  ],
+  [
+   "^_cfuvid$",
+   "Cloudflare",
+   "Edge & CDN"
+  ]
+ ],
+ "body": [
+  [
+   "/_next/static/|__NEXT_DATA__",
+   "Next.js",
+   "Language & framework"
+  ],
+  [
+   "window\\.__NUXT__|/_nuxt/",
+   "Nuxt",
+   "Language & framework"
+  ],
+  [
+   "ng-version=\\\"([\\d.]+)\\\"",
+   "Angular",
+   "Frontend"
+  ],
+  [
+   "<app-root|@angular/core",
+   "Angular",
+   "Frontend"
+  ],
+  [
+   "data-reactroot|__REACT_DEVTOOLS_GLOBAL_HOOK__|react-dom",
+   "React",
+   "Frontend"
+  ],
+  [
+   "data-v-[0-9a-f]{8}|vue(?:\\.runtime)?(?:\\.min)?\\.js|__vue__",
+   "Vue",
+   "Frontend"
+  ],
+  [
+   "svelte-[a-z0-9]{5,}|__svelte",
+   "Svelte",
+   "Frontend"
+  ],
+  [
+   "jquery[-.]?([\\d.]+\\d)?(?:\\.min)?\\.js",
+   "jQuery",
+   "Frontend"
+  ],
+  [
+   "bootstrap[-.]?([\\d.]+\\d)?(?:\\.bundle)?(?:\\.min)?\\.(?:js|css)",
+   "Bootstrap",
+   "Frontend"
+  ],
+  [
+   "webpackJsonp|webpackChunk|__webpack_require__",
+   "Webpack",
+   "Frontend"
+  ],
+  [
+   "/@vite/client|vite/modulepreload",
+   "Vite",
+   "Frontend"
+  ],
+  [
+   "wp-content/|wp-includes/",
+   "WordPress",
+   "CMS & platform"
+  ],
+  [
+   "/sites/default/files|Drupal\\.settings",
+   "Drupal",
+   "CMS & platform"
+  ],
+  [
+   "cdn\\.shopify\\.com",
+   "Shopify",
+   "CMS & platform"
+  ],
+  [
+   "static\\.parastorage\\.com|wixstatic\\.com",
+   "Wix",
+   "CMS & platform"
+  ],
+  [
+   "static1\\.squarespace\\.com",
+   "Squarespace",
+   "CMS & platform"
+  ],
+  [
+   "assets\\.website-files\\.com|webflow\\.js",
+   "Webflow",
+   "CMS & platform"
+  ],
+  [
+   "socket\\.io",
+   "Socket.IO",
+   "API"
+  ],
+  [
+   "___gatsby|/page-data/",
+   "Gatsby",
+   "Language & framework"
+  ],
+  [
+   "data-astro-cid|astro-island",
+   "Astro",
+   "Language & framework"
+  ],
+  [
+   "__sveltekit|/_app/immutable/",
+   "SvelteKit",
+   "Language & framework"
+  ],
+  [
+   "window\\.__remixContext",
+   "Remix",
+   "Language & framework"
+  ],
+  [
+   "Joomla!",
+   "Joomla",
+   "CMS & platform"
+  ],
+  [
+   "/typo3conf/",
+   "TYPO3",
+   "CMS & platform"
+  ],
+  [
+   "elementor",
+   "Elementor",
+   "CMS & platform"
+  ],
+  [
+   "wp-rocket|WP Rocket",
+   "WP Rocket",
+   "CMS & platform"
+  ],
+  [
+   "jquery-ui[-.]?([\\d.]+\\d)?(?:\\.min)?\\.js",
+   "jQuery UI",
+   "Frontend"
+  ],
+  [
+   "lodash[-.]?([\\d.]+\\d)?(?:\\.min)?\\.js",
+   "Lodash",
+   "Frontend"
+  ],
+  [
+   "moment[-.]?([\\d.]+\\d)?(?:\\.min)?\\.js",
+   "Moment.js",
+   "Frontend"
+  ],
+  [
+   "gsap[-.]?([\\d.]+\\d)?(?:\\.min)?\\.js",
+   "GSAP",
+   "Frontend"
+  ],
+  [
+   "swiper[-.]?(?:bundle)?[-.]?([\\d.]+\\d)?(?:\\.min)?\\.js",
+   "Swiper",
+   "Frontend"
+  ],
+  [
+   "alpine(?:js)?[-.]?([\\d.]+\\d)?(?:\\.min)?\\.js",
+   "Alpine.js",
+   "Frontend"
+  ],
+  [
+   "htmx[-.]?([\\d.]+\\d)?(?:\\.min)?\\.js",
+   "htmx",
+   "Frontend"
+  ]
+ ],
+ "path": [
+  [
+   "/graphql\\b",
+   "GraphQL",
+   "API"
+  ],
+  [
+   "/socket\\.io/",
+   "Socket.IO",
+   "API"
+  ],
+  [
+   "/signalr\\b",
+   "SignalR",
+   "API"
+  ],
+  [
+   "jquery[-.]?([\\d.]+\\d)?(?:\\.min)?\\.js(?:$|\\?)",
+   "jQuery",
+   "Frontend"
+  ],
+  [
+   "bootstrap[-.]?([\\d.]+\\d)?(?:\\.bundle)?(?:\\.min)?\\.js(?:$|\\?)",
+   "Bootstrap",
+   "Frontend"
+  ],
+  [
+   "/wp-json/",
+   "WordPress REST API",
+   "API"
+  ],
+  [
+   "jquery(?:\\.min)?\\.js\\?(?:[^#]*&)?ver=([\\d.]+\\d)",
+   "jQuery",
+   "Frontend"
+  ],
+  [
+   "bootstrap(?:\\.bundle)?(?:\\.min)?\\.js\\?(?:[^#]*&)?ver=([\\d.]+\\d)",
+   "Bootstrap",
+   "Frontend"
+  ]
+ ],
+ "generator": "<meta[^>]+name=[\"']generator[\"'][^>]+content=[\"']([^\"']+)",
+ "recaptcha": "google\\.com/recaptcha|gstatic\\.com/recaptcha|grecaptcha",
+ "service_kind": {
+  "reCAPTCHA": "Bot protection"
+ },
+ "vendors": [
+  [
+   "google-analytics.com",
+   "Google Analytics",
+   "Analytics"
+  ],
+  [
+   "googletagmanager.com",
+   "Google Tag Manager",
+   "Analytics"
+  ],
+  [
+   "doubleclick.net",
+   "Google Ads",
+   "Advertising"
+  ],
+  [
+   "googlesyndication.com",
+   "Google Ads",
+   "Advertising"
+  ],
+  [
+   "connect.facebook.net",
+   "Meta Pixel",
+   "Advertising"
+  ],
+  [
+   "facebook.com",
+   "Meta",
+   "Advertising"
+  ],
+  [
+   "hotjar.com",
+   "Hotjar",
+   "Analytics"
+  ],
+  [
+   "segment.io",
+   "Segment",
+   "Analytics"
+  ],
+  [
+   "segment.com",
+   "Segment",
+   "Analytics"
+  ],
+  [
+   "mixpanel.com",
+   "Mixpanel",
+   "Analytics"
+  ],
+  [
+   "amplitude.com",
+   "Amplitude",
+   "Analytics"
+  ],
+  [
+   "fullstory.com",
+   "FullStory",
+   "Analytics"
+  ],
+  [
+   "clarity.ms",
+   "Microsoft Clarity",
+   "Analytics"
+  ],
+  [
+   "heap.io",
+   "Heap",
+   "Analytics"
+  ],
+  [
+   "plausible.io",
+   "Plausible",
+   "Analytics"
+  ],
+  [
+   "stripe.com",
+   "Stripe",
+   "Payments"
+  ],
+  [
+   "stripe.network",
+   "Stripe",
+   "Payments"
+  ],
+  [
+   "paypal.com",
+   "PayPal",
+   "Payments"
+  ],
+  [
+   "paypalobjects.com",
+   "PayPal",
+   "Payments"
+  ],
+  [
+   "braintreegateway.com",
+   "Braintree",
+   "Payments"
+  ],
+  [
+   "adyen.com",
+   "Adyen",
+   "Payments"
+  ],
+  [
+   "razorpay.com",
+   "Razorpay",
+   "Payments"
+  ],
+  [
+   "checkout.com",
+   "Checkout.com",
+   "Payments"
+  ],
+  [
+   "intercom.io",
+   "Intercom",
+   "Support"
+  ],
+  [
+   "intercomcdn.com",
+   "Intercom",
+   "Support"
+  ],
+  [
+   "zendesk.com",
+   "Zendesk",
+   "Support"
+  ],
+  [
+   "zdassets.com",
+   "Zendesk",
+   "Support"
+  ],
+  [
+   "crisp.chat",
+   "Crisp",
+   "Support"
+  ],
+  [
+   "drift.com",
+   "Drift",
+   "Support"
+  ],
+  [
+   "tawk.to",
+   "Tawk.to",
+   "Support"
+  ],
+  [
+   "hubspot.com",
+   "HubSpot",
+   "Marketing"
+  ],
+  [
+   "hs-scripts.com",
+   "HubSpot",
+   "Marketing"
+  ],
+  [
+   "sentry.io",
+   "Sentry",
+   "Monitoring"
+  ],
+  [
+   "sentry-cdn.com",
+   "Sentry",
+   "Monitoring"
+  ],
+  [
+   "datadoghq.com",
+   "Datadog",
+   "Monitoring"
+  ],
+  [
+   "newrelic.com",
+   "New Relic",
+   "Monitoring"
+  ],
+  [
+   "nr-data.net",
+   "New Relic",
+   "Monitoring"
+  ],
+  [
+   "bugsnag.com",
+   "Bugsnag",
+   "Monitoring"
+  ],
+  [
+   "rollbar.com",
+   "Rollbar",
+   "Monitoring"
+  ],
+  [
+   "logrocket.com",
+   "LogRocket",
+   "Monitoring"
+  ],
+  [
+   "auth0.com",
+   "Auth0",
+   "Identity"
+  ],
+  [
+   "okta.com",
+   "Okta",
+   "Identity"
+  ],
+  [
+   "amazoncognito.com",
+   "AWS Cognito",
+   "Identity"
+  ],
+  [
+   "firebaseapp.com",
+   "Firebase",
+   "Identity"
+  ],
+  [
+   "firebaseio.com",
+   "Firebase",
+   "Identity"
+  ],
+  [
+   "clerk.com",
+   "Clerk",
+   "Identity"
+  ],
+  [
+   "hcaptcha.com",
+   "hCaptcha",
+   "Bot protection"
+  ],
+  [
+   "challenges.cloudflare.com",
+   "Cloudflare Turnstile",
+   "Bot protection"
+  ],
+  [
+   "fonts.googleapis.com",
+   "Google Fonts",
+   "Assets"
+  ],
+  [
+   "fonts.gstatic.com",
+   "Google Fonts",
+   "Assets"
+  ],
+  [
+   "use.fontawesome.com",
+   "Font Awesome",
+   "Assets"
+  ],
+  [
+   "kit.fontawesome.com",
+   "Font Awesome",
+   "Assets"
+  ],
+  [
+   "cdnjs.cloudflare.com",
+   "cdnjs",
+   "Assets"
+  ],
+  [
+   "cdn.jsdelivr.net",
+   "jsDelivr",
+   "Assets"
+  ],
+  [
+   "unpkg.com",
+   "unpkg",
+   "Assets"
+  ],
+  [
+   "ajax.googleapis.com",
+   "Google Hosted Libraries",
+   "Assets"
+  ],
+  [
+   "cloudinary.com",
+   "Cloudinary",
+   "Assets"
+  ],
+  [
+   "imgix.net",
+   "imgix",
+   "Assets"
+  ],
+  [
+   "youtube.com",
+   "YouTube",
+   "Media"
+  ],
+  [
+   "ytimg.com",
+   "YouTube",
+   "Media"
+  ],
+  [
+   "vimeo.com",
+   "Vimeo",
+   "Media"
+  ],
+  [
+   "maps.googleapis.com",
+   "Google Maps",
+   "Maps"
+  ],
+  [
+   "mapbox.com",
+   "Mapbox",
+   "Maps"
+  ],
+  [
+   "algolia.net",
+   "Algolia",
+   "Search"
+  ],
+  [
+   "algolianet.com",
+   "Algolia",
+   "Search"
+  ],
+  [
+   "cookiebot.com",
+   "Cookiebot",
+   "Consent"
+  ],
+  [
+   "onetrust.com",
+   "OneTrust",
+   "Consent"
+  ],
+  [
+   "cookielaw.org",
+   "OneTrust",
+   "Consent"
+  ],
+  [
+   "optimizely.com",
+   "Optimizely",
+   "Experiments"
+  ],
+  [
+   "launchdarkly.com",
+   "LaunchDarkly",
+   "Experiments"
+  ],
+  [
+   "azureedge.net",
+   "Azure CDN",
+   "Edge & CDN"
+  ],
+  [
+   "akamaihd.net",
+   "Akamai",
+   "Edge & CDN"
+  ],
+  [
+   "fastly.net",
+   "Fastly",
+   "Edge & CDN"
+  ],
+  [
+   "b-cdn.net",
+   "Bunny CDN",
+   "Edge & CDN"
+  ],
+  [
+   "cloudfront.net",
+   "Amazon CloudFront",
+   "Edge & CDN"
+  ],
+  [
+   "analytics.google.com",
+   "Google Analytics",
+   "Analytics"
+  ],
+  [
+   "googleadservices.com",
+   "Google Ads",
+   "Advertising"
+  ],
+  [
+   "recaptcha.net",
+   "reCAPTCHA",
+   "Bot protection"
+  ],
+  [
+   "facebook.net",
+   "Meta Pixel",
+   "Advertising"
+  ],
+  [
+   "hotjar.io",
+   "Hotjar",
+   "Analytics"
+  ],
+  [
+   "bing.com",
+   "Microsoft Ads",
+   "Advertising"
+  ],
+  [
+   "linkedin.com",
+   "LinkedIn Insight",
+   "Advertising"
+  ],
+  [
+   "licdn.com",
+   "LinkedIn Insight",
+   "Advertising"
+  ],
+  [
+   "hs-analytics.net",
+   "HubSpot",
+   "Marketing"
+  ],
+  [
+   "hsforms.net",
+   "HubSpot",
+   "Marketing"
+  ],
+  [
+   "hsforms.com",
+   "HubSpot",
+   "Marketing"
+  ],
+  [
+   "hubspot.net",
+   "HubSpot",
+   "Marketing"
+  ],
+  [
+   "hs-banner.com",
+   "HubSpot",
+   "Consent"
+  ],
+  [
+   "hscollectedforms.net",
+   "HubSpot",
+   "Marketing"
+  ],
+  [
+   "usemessages.com",
+   "HubSpot",
+   "Support"
+  ],
+  [
+   "hsadspixel.net",
+   "HubSpot",
+   "Advertising"
+  ],
+  [
+   "hubapi.com",
+   "HubSpot",
+   "Marketing"
+  ],
+  [
+   "marketo.net",
+   "Marketo",
+   "Marketing"
+  ],
+  [
+   "mktoresp.com",
+   "Marketo",
+   "Marketing"
+  ],
+  [
+   "pardot.com",
+   "Pardot",
+   "Marketing"
+  ],
+  [
+   "driftt.com",
+   "Drift",
+   "Support"
+  ],
+  [
+   "livechatinc.com",
+   "LiveChat",
+   "Support"
+  ],
+  [
+   "freshchat.com",
+   "Freshchat",
+   "Support"
+  ],
+  [
+   "cloudflareinsights.com",
+   "Cloudflare Web Analytics",
+   "Analytics"
+  ],
+  [
+   "akamaized.net",
+   "Akamai",
+   "Edge & CDN"
+  ],
+  [
+   "bootstrapcdn.com",
+   "BootstrapCDN",
+   "Assets"
+  ],
+  [
+   "code.jquery.com",
+   "jQuery CDN",
+   "Assets"
+  ],
+  [
+   "amazonaws.com",
+   "AWS",
+   "Cloud"
+  ],
+  [
+   "datadoghq-browser-agent.com",
+   "Datadog",
+   "Monitoring"
+  ],
+  [
+   "heapanalytics.com",
+   "Heap",
+   "Analytics"
+  ],
+  [
+   "mouseflow.com",
+   "Mouseflow",
+   "Analytics"
+  ],
+  [
+   "crazyegg.com",
+   "Crazy Egg",
+   "Analytics"
+  ],
+  [
+   "matomo.cloud",
+   "Matomo",
+   "Analytics"
+  ],
+  [
+   "visualwebsiteoptimizer.com",
+   "VWO",
+   "Experiments"
+  ],
+  [
+   "twitter.com",
+   "X (Twitter)",
+   "Advertising"
+  ],
+  [
+   "twimg.com",
+   "X (Twitter)",
+   "Advertising"
+  ],
+  [
+   "ads-twitter.com",
+   "X Ads",
+   "Advertising"
+  ],
+  [
+   "tiktok.com",
+   "TikTok",
+   "Advertising"
+  ],
+  [
+   "pinterest.com",
+   "Pinterest",
+   "Advertising"
+  ],
+  [
+   "pinimg.com",
+   "Pinterest",
+   "Advertising"
+  ],
+  [
+   "redditstatic.com",
+   "Reddit",
+   "Advertising"
+  ],
+  [
+   "reddit.com",
+   "Reddit",
+   "Advertising"
+  ],
+  [
+   "usercentrics.eu",
+   "Usercentrics",
+   "Consent"
+  ],
+  [
+   "termly.io",
+   "Termly",
+   "Consent"
+  ],
+  [
+   "typekit.net",
+   "Adobe Fonts",
+   "Assets"
+  ],
+  [
+   "fontawesome.com",
+   "Font Awesome",
+   "Assets"
+  ],
+  [
+   "vimeocdn.com",
+   "Vimeo",
+   "Media"
+  ],
+  [
+   "wistia.com",
+   "Wistia",
+   "Media"
+  ],
+  [
+   "wistia.net",
+   "Wistia",
+   "Media"
+  ],
+  [
+   "zoominfo.com",
+   "ZoomInfo",
+   "Marketing"
+  ],
+  [
+   "6sc.co",
+   "6sense",
+   "Marketing"
+  ],
+  [
+   "demandbase.com",
+   "Demandbase",
+   "Marketing"
+  ],
+  [
+   "clearbit.com",
+   "Clearbit",
+   "Marketing"
+  ],
+  [
+   "g2.com",
+   "G2",
+   "Marketing"
+  ],
+  [
+   "calendly.com",
+   "Calendly",
+   "Scheduling"
+  ],
+  [
+   "gravatar.com",
+   "Gravatar",
+   "Media"
+  ],
+  [
+   "wp.com",
+   "WordPress.com",
+   "Assets"
+  ],
+  [
+   "adroll.com",
+   "AdRoll",
+   "Advertising"
+  ],
+  [
+   "quantserve.com",
+   "Quantcast",
+   "Advertising"
+  ],
+  [
+   "criteo.com",
+   "Criteo",
+   "Advertising"
+  ],
+  [
+   "taboola.com",
+   "Taboola",
+   "Advertising"
+  ],
+  [
+   "outbrain.com",
+   "Outbrain",
+   "Advertising"
+  ],
+  [
+   "yandex.ru",
+   "Yandex Metrica",
+   "Analytics"
+  ],
+  [
+   "supabase.co",
+   "Supabase",
+   "Cloud"
+  ],
+  [
+   "shopify.com",
+   "Shopify",
+   "Commerce"
+  ],
+  [
+   "shopifycdn.com",
+   "Shopify",
+   "Commerce"
+  ],
+  [
+   "cdn.shopify.com",
+   "Shopify",
+   "Commerce"
+  ],
+  [
+   "ahrefs.com",
+   "Ahrefs Analytics",
+   "Analytics"
+  ],
+  [
+   "livechat-files.com",
+   "LiveChat",
+   "Support"
+  ]
+ ]
+}

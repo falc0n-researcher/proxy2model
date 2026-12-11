@@ -72,16 +72,66 @@ def test_a_crash_while_writing_the_model_keeps_the_previous_model(tmp_path, monk
     assert not [f for f in os.listdir(outdir) if f.endswith(".tmp")]
 
 
-def test_a_crash_after_parsing_never_leaves_the_build_with_no_input(tmp_path, monkeypatch):
-    outdir = _build(tmp_path, v1())
+def _folder(outdir):
+    """Every file under a build folder and its bytes, but the marker."""
+    out = {}
+    for root, _, files in os.walk(outdir):
+        for fn in files:
+            p = os.path.join(root, fn)
+            with open(p, "rb") as f:
+                out[os.path.relpath(p, outdir)] = f.read()
+    out.pop(cli_common.BUILDING, None)
+    return out
 
-    def interrupted(*a, **kw):
+
+@pytest.mark.parametrize("where", ["build", "write_html_report", "to_graphml", "_clear_inputs"])
+def test_a_stopped_build_leaves_the_last_good_build(tmp_path, monkeypatch, capsys, where):
+    outdir = _build(tmp_path, v1(), "a.xml", "--role", "user")
+    _build(tmp_path, v1(), "b.xml", "--role", "admin")
+    before, builds = _folder(outdir), store.list_builds(store.open_db(os.path.join(outdir, "graph.db")))
+    real = getattr(cli_build, where)
+
+    def stop(*a, **kw):
+        if where == "_clear_inputs":
+            real(*a, **kw)                          # stop after one input is gone, before the next
         raise KeyboardInterrupt
-    monkeypatch.setattr(cli_build, "_clear_inputs", interrupted)
-    with pytest.raises(KeyboardInterrupt):
-        main([export(tmp_path, v2(), name="b.xml"), "-w", "shop", "--out", str(tmp_path / "out")])
-    # the new input went in before the old ones were cleared
-    assert os.listdir(os.path.join(outdir, "inputs")) == ["_default.jsonl"]
+    monkeypatch.setattr(cli_build, where, stop)
+    capsys.readouterr()
+    assert main([export(tmp_path, v2(), name="c.xml"), "-w", "shop", "--out", str(tmp_path / "out")]) == 130
+    assert "stopped" in capsys.readouterr().err
+    after = _folder(outdir)
+    if where == "build":                            # before graph.db: as if it never ran
+        assert after == before and not os.path.exists(os.path.join(outdir, cli_common.BUILDING))
+        return
+    # graph.db has the new build; every other file is the old one, and every command says so
+    assert {k: v for k, v in after.items() if k != "graph.db"} == {k: v for k, v in before.items() if k != "graph.db"} \
+        or where == "_clear_inputs"
+    assert not [k for k in after if k.endswith(".tmp") or ".staging" in k]
+    capsys.readouterr()
+    assert main(["gaps", "shop", "--out", str(tmp_path / "out")]) == 0
+    assert "stopped while writing" in capsys.readouterr().err
+    monkeypatch.setattr(cli_build, where, real)
+    assert main([export(tmp_path, v2(), name="c.xml"), "-w", "shop", "--out", str(tmp_path / "out")]) == 0
+    capsys.readouterr()
+    assert main(["gaps", "shop", "--out", str(tmp_path / "out")]) == 0
+    assert "stopped" not in capsys.readouterr().err and not os.path.exists(os.path.join(outdir, cli_common.BUILDING))
+    assert len(store.list_builds(store.open_db(os.path.join(outdir, "graph.db")))) == len(builds) + 2
+
+
+def test_a_build_waits_for_a_live_one_and_clears_a_dead_ones_leftovers(tmp_path, monkeypatch, capsys):
+    outdir = _build(tmp_path, v1())
+    with open(os.path.join(outdir, cli_common.BUILDING), "w") as f:
+        json.dump({"pid": os.getppid(), "stage": "preparing"}, f)          # a live process that is not us
+    assert main([export(tmp_path, v2(), name="b.xml"), "-w", "shop", "--out", str(tmp_path / "out")]) == 2
+    assert "another proxy2model" in capsys.readouterr().err
+    with open(os.path.join(outdir, cli_common.BUILDING), "w") as f:
+        json.dump({"pid": 2 ** 22 + 7, "stage": "committing"}, f)          # no such process
+    for left in (".model.json.abc123.tmp", "inputs/.staging-99", "exports/.graph.json.x1y2.tmp"):
+        open(os.path.join(outdir, left), "w").close()
+    assert main([export(tmp_path, v2(), name="b.xml"), "-w", "shop", "--out", str(tmp_path / "out")]) == 0
+    assert "removed 3 file(s)" in capsys.readouterr().err
+    assert not [k for k in _folder(outdir) if k.endswith(".tmp") or ".staging" in k]
+    assert not os.path.exists(os.path.join(outdir, cli_common.BUILDING))
 
 
 def test_a_new_fingerprint_key_is_private_and_whole(tmp_path, monkeypatch):

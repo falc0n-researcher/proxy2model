@@ -279,16 +279,20 @@ METHODOLOGY_PROMPT = [
 ]
 
 
-# How much resolving each kind of unknown improves the picture. Higher = the
+# How much resolving each kind of unknown improves the picture, and why. Higher = the
 # answer teaches you more about the app, so it belongs at the top of the queue.
 _GAP_WEIGHT = {
-    "AUTHENTICATED_STATE_NOT_OBSERVED": 5,   # a whole side of the app is unseen
-    "API_PURPOSE_UNKNOWN": 4,                 # a code-only path — what is it?
-    "ROLE_NOT_TAGGED": 4,
-    "AUTHORIZATION_UNKNOWN": 3,
-    "ENDPOINT_ONLY_ERRORED": 2,
-    "SCRIPT_PARTIALLY_SCANNED": 2,
-    "CAPTURE_ITEMS_SKIPPED": 1,
+    "AUTHENTICATED_STATE_NOT_OBSERVED": (5, "the whole logged-in side of the app is unseen"),
+    "API_PURPOSE_UNKNOWN": (4, "code names it and nothing in the capture shows what it does"),
+    "ROLE_NOT_TAGGED": (4, "no access can be compared until traffic has roles"),
+    "AUTHORIZATION_UNKNOWN": (3, "a role reached it, and reaching is not proof of a check"),
+    "SCRIPT_NOT_READ": (3, "whatever the script names is unseen too"),
+    "BODIES_NOT_READ": (2, "fields and links in those bodies are unseen"),
+    "ENDPOINT_ONLY_ERRORED": (2, "its normal behaviour is unseen"),
+    "REFERENCE_AMBIGUOUS": (2, "a code reference could not be tied to one endpoint"),
+    "SCRIPT_PARTIALLY_SCANNED": (2, "the rest of the script may name more"),
+    "CAPTURE_ITEMS_SKIPPED": (1, "some records are not in the model"),
+    "SOURCE_MAP_NOT_CAPTURED": (1, "original file names would help reading, not coverage"),
 }
 
 
@@ -300,18 +304,23 @@ def rank_gaps(m: Model) -> dict:
     ranked = []
     for u in m.unknowns:
         ent = m.nodes[u.entity].label if u.entity in m.nodes else u.entity.split(":")[-1]
-        w = _GAP_WEIGHT.get(u.type, 1)
+        w, reason = _GAP_WEIGHT.get(u.type, (1, "a gap in the capture"))
+        why = [f"{w} for its kind: {reason}"]
         if ent in priv_paths:
             w += 1   # an unknown on a privileged path is worth more
+            why.append("1 more for a privileged-looking path")
         ranked.append({
-            "leverage": w, "type": u.type, "entity": ent,
+            "leverage": w, "why": why, "type": u.type, "entity": ent,
             "we_know": u.we_know, "unknown": u.we_dont_know,
             "next": u.next_step,
+            "evidence": m.nodes[u.entity].evidence[:5] if u.entity in m.nodes else [],
         })
-    ranked.sort(key=lambda g: (-g["leverage"], g["type"], g["entity"]))
+    # ties keep one order on every run: by kind, then by name
+    ranked.sort(key=lambda g: (-g["leverage"], g["type"], g["entity"], g["we_know"]))
     return {
         "app": m.name,
-        "note": "Ranked by how much resolving each improves the picture. "
+        "note": "Ranked by how much resolving each improves the picture: a fixed number for its kind, and 1 more "
+                "on a privileged-looking path. It orders the list and says nothing about risk. "
                 "Absence is a gap in observation, never a statement about the target.",
         "gaps": ranked,
     }

@@ -2,3 +2,10 @@ include README.md LICENSE
 recursive-include samples *.xml
 recursive-include assets *.svg
 recursive-include src/proxy2model/data *.dat *.woff2 *.md *.js
+include CHANGELOG.md SECURITY.md
+# the tests run from the source archive: their fixtures, the v1 schema and the journey samples come with them
+include tests/conftest.py
+recursive-include tests/data *.har *.json
+recursive-include schema *.json *.har *.md
+recursive-include samples/journeys *.json
+include samples/osint-sample.json

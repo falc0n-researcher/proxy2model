@@ -433,7 +433,8 @@ def test_skipped_items_counted(tmp_path):
                             "<item><host>x.test</host><port>abc</port><path>/</path></item>"])
     stats = {}
     exs = list(parse_items(xml, stats=stats))
-    assert stats == {"items": 3, "parsed": 2, "skipped": 1}
+    assert stats == {"items": 3, "parsed": 2, "skipped": 1, "rejected": {"unreadable": 1},
+                     "rejected_at": [{"source": os.path.basename(xml), "record": 2, "reason": "unreadable"}]}
     assert [e.item for e in exs] == [0, 2]
 
 

@@ -1,5 +1,89 @@
 # Changelog
 
+## 2.2.0
+
+A correctness release. Every answer says what it searched and what the capture could not show, a body the
+capture does not hold is never read as empty, code is cited only for the endpoint it names, and a stopped build
+leaves the last good one. It adds the v1 model (`model.v1.json`) for other tools. Nothing was removed: every
+2.1.0 command, option and endpoint id still works.
+
+### Added
+
+- **The v1 model**: [`schema/model-v1.schema.json`](schema/model-v1.schema.json) (1.1.0), a versioned contract for
+  tools that read a model. Every build writes `model.v1.json`; `proxy2model export-v1 APP` writes it from any model,
+  older builds included. One entry per endpoint with parameters, status families, roles, a cross-role flag and the
+  requests that prove it; `named_but_unreached` for what code names and the capture never reached; the site model
+  (`surface`: pages, links, scripts, hosts, vendors, cookies and their flags, auth, stack, forms, security headers);
+  GraphQL `operations` and `response_fields`; `capture`, the account of every record. Every claim cites a receipt.
+- **MCP: five typed tools over the v1 model**: `list_endpoints`, `endpoint_detail`, `unreached_surface`,
+  `auth_matrix`, `evidence`. Thirteen tools in all, read-only.
+- **Every record is accounted for**: modeled, set aside as noise, filtered by tool, or rejected with a reason and its
+  record number. The build prints it; `context.json` (`coverage.records`) and `model.v1.json` (`capture`) carry it.
+- `context.json` keeps the capture's limits at any `--cap` (`limitations`), and adds GraphQL operations, record
+  numbers and unusable records by file and number.
+- `diff` says when two builds were made by different versions of proxy2model: part of that drift is the tool's.
+- `gaps` explains its order (`why:`); `query` reads real paths (`/api/orders/101`) and lists each request with its
+  status, role and record number.
+- Evidence entries keep cookie names (never values), page title, links and forms, and the capture time (`ts`).
+- Stack signatures in `data/stack.json`, with more frameworks and 60 more vendors. Scanner probes and
+  bot-detection traffic are counted, never modelled as pages or endpoints.
+- `openapi.json` marks body schemas `x-proxy2model-schema: sample-derived`.
+- Docs: what each format can lose, what stays on disk, and what to check before sharing an output
+  (`docs/model.md` sections 11 and 12). `scripts/build_examples.sh` rebuilds the published examples reproducibly.
+
+### Fixed
+
+- **Secrets that got past masking.** A made-up secret planted in 72 places reached the outputs from 33. Now masked: a
+  token in any URL path (`Referer`, `Location`, links, JSON), a token-shaped value under an ordinary name, more
+  credential headers, inline GraphQL arguments, nested JSON, `setItem("token", ...)`, textareas, page titles, and a
+  secret cut in half where a body is shortened. `/reset/`, `/verify/` and `/invite/` links are masked whatever the
+  value. Record ids and ETags are kept.
+- **A captured name can no longer control your terminal**: escape codes are printed as text by every command.
+- **A body the capture does not hold is no longer read as empty**, in any format, `browse` and browser `crawl`
+  included: `missing`, `unreadable` and `partial` are told apart, and `SCRIPT_NOT_READ` / `BODIES_NOT_READ` say so.
+- **Code is cited only for the endpoint it names.** A relative URL belongs to its page's host, a path named without
+  a method is not proof for every method, and a reference that fits several endpoints is `REFERENCE_AMBIGUOUS`
+  instead of a guess. Ports are kept apart. GraphQL operations without a name are kept.
+- **`query` answers only the question asked**, refuses what it does not understand with the closest supported
+  question, and tells "nothing matched" from "not supported". The report's Ask box follows the same rules.
+- **A stopped build leaves the last good build**: every file waits beside its target until all are ready. Ctrl-C
+  exits 130 and SIGTERM 143 without a traceback; one build at a time writes to a folder, `browse` included, and
+  `watch` waits for a busy folder.
+- `changes` listed "No drift" when only a status, cookie flag or server changed. `diff` reads one change as one line
+  and cites code and traffic apart; gone things cite the older build.
+- `model.v1.json` receipt URLs carry a non-default port.
+- Commands: the "next" hint now carries `--out`; `osint` offline says "unknown" instead of "no SPF record found";
+  `cross-role` refuses one role on both sides; `--cap` must be at least 1; a role build that replaces an untagged
+  capture says so; piping into `head` stops quietly (exit 141); a full disk is reported as a write error.
+- A browser profile left by a killed `browse` or `crawl` (it holds that session's cookies) is removed by the next one.
+- Analytics cookies are never taken for a session. Pages are read whole for titles, links and forms.
+- The source archive runs its own tests; the published examples and the README figures match a current build.
+
+### Known limitations
+
+- Masked is not anonymous: hostnames, paths (record ids and names in them), free text under ordinary names, and
+  every name and JSON shape stay. Screenshots, kept login profiles and `osint.json` are not masked. See
+  `docs/model.md` section 12 before sharing an output.
+- Output grows with the capture: every exchange is kept as evidence (164 MB of capture gives about 500 MB).
+- `gaps` lists every gap; there is no limit option yet.
+- Tested on Python 3.11 on macOS. CI runs Python 3.10 to 3.13 on Ubuntu.
+
+### Upgrade
+
+- `pip install -U proxy2model`. Output folders from 2.1.0 work as they are: every command reads them, and a new
+  build adds to their history.
+- **Rebuild models made with an earlier version before sharing them**: earlier versions let some secrets through.
+- The same capture reads differently after the upgrade. On the Juice Shop sample, 18 code-to-traffic links that
+  2.1.0 guessed are gone and 6 references are marked ambiguous, so 18 endpoints move from `BOTH` to
+  `RUNTIME_ONLY`. `diff` across the upgrade says so; rebuild both captures to compare only the app.
+- Endpoint ids are unchanged, except on a host seen on several ports, whose extra ports get ids of their own.
+  New fields are additions; none was removed or renamed.
+
+### Rollback
+
+- `pip install proxy2model==2.1.0`. 2.1.0 reads 2.2.0 output folders (query, q, cross-role, builds, diff) and
+  can rebuild into them; it ignores `model.v1.json` and the new fields. It does not have the masking fixes above.
+
 ## 2.1.0
 
 - **`cross-role` names the authorization question.** Besides privileged-looking paths reached and

@@ -72,7 +72,8 @@ State what the capture could not answer:
 - `API_PURPOSE_UNKNOWN`: a STATIC_ONLY endpoint.
 - `AUTHORIZATION_UNKNOWN`: a role reached it, authorization not verified.
 - `ENDPOINT_ONLY_ERRORED`: every status was 4xx/5xx.
-- `SCRIPT_PARTIALLY_SCANNED`, `CAPTURE_ITEMS_SKIPPED`: coverage limits.
+- `REFERENCE_AMBIGUOUS`: code names a path that fits several observed endpoints; none is cited.
+- `SCRIPT_NOT_READ`, `BODIES_NOT_READ`, `SCRIPT_PARTIALLY_SCANNED`, `CAPTURE_ITEMS_SKIPPED`: coverage limits.
 
 For each, say what you know, what stays unknown, and the smallest next step.
 

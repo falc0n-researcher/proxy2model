@@ -12,8 +12,11 @@ can be checked against the capture without the capture being in the prompt.
 from __future__ import annotations
 
 import json
+import re
+import urllib.parse
 
-from .model import PRIV_RE, TELEMETRY_RE, Model
+from . import ask
+from .model import PRIV_RE, TELEMETRY_RE, Model, capture_account, describe_rejected
 
 SOURCE = "Source: Knowledge Graph · Model call: none"
 
@@ -33,18 +36,64 @@ def _params(m: Model, node_id: str) -> list[str]:
                   if e.src == node_id and e.type == "USES_PARAMETER" and e.dst in m.nodes)
 
 
-def _mentioned_endpoints(m: Model, question: str):
-    """Endpoints whose templated path appears in the question (longest first)."""
-    hits = []
-    for n in _endpoints(m):
-        path = n.attrs.get("path", "")
-        if len(path) > 1 and path in question:
-            hits.append(n)
-    hits.sort(key=lambda n: -len(n.attrs.get("path", "")))
-    if not hits:
-        return []
-    best = len(hits[0].attrs["path"])
-    return [n for n in hits if len(n.attrs["path"]) == best]
+def _at_path(nodes, asked: str, method: str | None = None) -> list:
+    """The nodes on a path, written as a template or as a real one: `/api/orders/101` is `/api/orders/{id}`.
+    A literal path wins over a placeholder, so `/orders/recent` is not read as an id."""
+    host = ""
+    if "://" in asked:
+        u = urllib.parse.urlsplit(asked)
+        host, asked = u.netloc.lower(), (u.path or "/") + ("?" + u.query if u.query else "")
+    nodes = [n for n in nodes if (not host or n.attrs.get("host") == host)
+             and (not method or n.attrs.get("method") in (None, method))]
+    bare = lambda p: p.partition("?")[0].rstrip("/") or "/"
+    for same in (lambda p: p == asked, lambda p: bare(p) == bare(asked)):
+        hits = [n for n in nodes if same(n.attrs.get("path") or "")]
+        if hits:
+            return sorted(hits, key=lambda n: n.label)
+    segs = bare(asked).split("/")
+
+    def fits(path):
+        have = bare(path).split("/")
+        return len(have) == len(segs) and all(h == a or ("{" in h and a and re.fullmatch(
+            ".+".join(map(re.escape, re.split(r"\{[^{}]*\}", h))), a)) for h, a in zip(have, segs))
+    return sorted((n for n in nodes if fits(n.attrs.get("path") or "")), key=lambda n: n.label)
+
+
+def _searched(m: Model) -> str:
+    """What an answer was read from. "None" means something only next to this."""
+    names = list(dict.fromkeys(e.get("source") or "saved input" for e in m.evidence_log.meta()))
+    more = f" and {len(names) - 3} more" if len(names) > 3 else ""
+    n = len(m.evidence_log)
+    return (f"searched: {n} request{'' if n == 1 else 's'} from {', '.join(names[:3]) or 'no file'}{more}"
+            f" · scope {', '.join(m.scope) or 'none'}")
+
+
+def _blind(m: Model, code: bool = False, bodies: bool = False) -> list[str]:
+    """What this capture could not show that bears on the answer."""
+    out = []
+    count = lambda kind: sum(u.type == kind for u in m.unknowns)
+    if code:
+        for kind, what in (("SCRIPT_NOT_READ", "not read"), ("SCRIPT_PARTIALLY_SCANNED", "only read in part")):
+            if count(kind):
+                out.append(f"{count(kind)} script(s) {what}: a path only they name is missing here")
+        if count("REFERENCE_AMBIGUOUS"):
+            out.append(f"{count('REFERENCE_AMBIGUOUS')} path(s) in code fit more than one endpoint, so none is cited")
+    if bodies:
+        out += [f"{k}, so what they hold is missing here" for u in m.unknowns if u.type == "BODIES_NOT_READ"
+                for k in u.we_know]
+    account = capture_account(m)
+    if not account["complete"]:
+        out.append(f"{account['rejected']} of {account['records']} records could not be used: "
+                   + "; ".join(describe_rejected(account)))
+    return out
+
+
+def _done(m: Model, lines: list[str], limits=(), none: bool = False) -> str:
+    """Close an answer with its scope and its limits. `none`: it found nothing, which proves nothing."""
+    lines = [*lines, _searched(m), *(f"limit: {x}" for x in limits)]
+    if none:
+        lines.append("absence = a gap in observation, never a statement about the target")
+    return "\n".join([*lines, SOURCE])
 
 
 HELP = """intents query() answers (no AI, every line cited):
@@ -58,6 +107,7 @@ HELP = """intents query() answers (no AI, every line cited):
   unknowns                   what the capture could not answer
   entity-evidence <name>     evidence ids behind any node, by label
 also: parameters, secrets (masked), privileged, errors, shape
+a question may also be a short sentence ("which endpoints returned errors", "who calls /api/orders/101")
 anything else is refused: this answers from the model or says it cannot"""
 
 # intent name -> canonical intent
@@ -73,12 +123,107 @@ _INTENTS = {
 _WITH_ARG = ("route-apis", "provenance", "entity-evidence")
 
 
-def _refuse(m: Model, question: str) -> str:
-    return "\n".join([
-        f"cannot answer {question!r} from the {m.name} model.",
-        "  nothing here matches a known intent, and this never guesses.",
-        "  try: proxy2model query <app> help",
-        SOURCE])
+def _refuse(m: Model, question: str, asked: dict | None = None) -> str:
+    """The question is not one this supports. Said apart from "nothing matched", which is an answer."""
+    asked = asked or {"unread": [], "topics": [], "paths": []}
+    lines = [f"cannot answer {question!r} from the {m.name} model."]
+    if asked["unread"]:
+        lines.append(f"  not supported: it does not understand {', '.join(repr(w) for w in asked['unread'][:6])}, "
+                     "and nothing was guessed.")
+    elif len(asked["topics"]) > 1:
+        lines.append(f"  it asks for {' and '.join(asked['topics'])} at once. Ask for one at a time.")
+    else:
+        lines.append("  nothing here matches a known intent.")
+    near = [f"provenance {asked['paths'][0]}"] if asked["paths"] else asked["topics"][:2]
+    if near:
+        lines.append("  it can list the facts: " + " · ".join(f'proxy2model query {m.name} "{t}"' for t in near))
+    return "\n".join([*lines, f"  try: proxy2model query {m.name} help", SOURCE])
+
+
+def _not_found(m: Model, path: str, method: str | None) -> str:
+    under = sorted((n for n in _endpoints(m) if path != "/" and
+                    (n.attrs.get("path") or "").startswith(path.rstrip("/") + "/")), key=lambda n: n.label)
+    lines = [f"nothing matched: no endpoint or route {method + ' ' if method else ''}{path} in the {m.name} model"]
+    if under:
+        lines.append(f"  {len(under)} endpoint(s) under it: {', '.join(n.label for n in under[:5])}"
+                     + (" …" if len(under) > 5 else ""))
+    elif method and _at_path(_endpoints(m), path):
+        lines.append(f"  seen with another method: {', '.join(n.label for n in _at_path(_endpoints(m), path))}")
+    return _done(m, lines, _blind(m, code=True), none=True)
+
+
+def _receipt(e: dict) -> str:
+    """`ev_2 403 (lab.har record 2)`"""
+    src = e.get("source") or ""
+    where = f"{src} record {e['item'] + 1}" if "." in src and e.get("item", -1) >= 0 else src
+    role = f" as {e['role']}" if e.get("role") else ""
+    return f"ev_{e['id']} {e.get('status') or '?'}{role}" + (f" ({where})" if where else "")
+
+
+def _endpoint_card(m: Model, n, entries: dict) -> tuple[list[str], list[str]]:
+    a, lines, limits = n.attrs, [], []
+    lines.append(f"endpoint {n.label}  [{a.get('api_state')}]")
+    lines.append(f"  evidence    {', '.join(f'ev_{i}' for i in n.evidence[:8])}")
+    seen = [entries[i] for i in n.evidence if i in entries and entries[i]["method"] == a.get("method")
+            and entries[i]["host"] == a.get("host") and entries[i]["path"] == a.get("path")]
+    if seen:
+        lines.append(f"  requested   {len(seen)} time{'' if len(seen) == 1 else 's'}: "
+                     + ", ".join(map(_receipt, seen[:6])) + (" …" if len(seen) > 6 else ""))
+    else:
+        lines.append("  requested   never in this capture")
+        limits.append(f"{n.label}: code that names a path may never run, so this does not show it is live")
+    st = a.get("statuses") or []
+    if st:
+        lines.append(f"  statuses    {', '.join(map(str, st))}")
+    if any(x < 400 for x in st) and any(x >= 400 for x in st):
+        limits.append(f"{n.label}: the capture cannot say why its responses differ")
+    if n.roles:
+        sbr = a.get("status_by_role", {})
+        lines.append("  reached by  " + ", ".join(f"{r} {sbr.get(r, [])}" for r in n.roles))
+        if any(200 <= x < 300 for x in st):
+            limits.append(f"{n.label}: a 2xx shows a response came back, not that the access was allowed on purpose")
+    if a.get("credentials"):
+        lines.append(f"  credentials {', '.join(a['credentials'])}")
+    if a.get("anonymous_requests"):
+        lines.append(f"  anonymous   {a['anonymous_requests']} request(s) without credentials")
+        limits.append(f"{n.label}: no credential in the capture does not prove anonymous access, an export can drop it")
+    params = _params(m, n.id)
+    if params:
+        lines.append(f"  params      {', '.join(params[:15])}")
+    for e in m.edges:
+        if e.dst == n.id and e.type in ("REFERENCES", "CALLS"):
+            src = m.nodes.get(e.src)
+            lines.append(f"  {e.type.lower():<11} from {src.label if src else e.src}"
+                         f"  [{e.state}]  ev_{e.evidence[0] if e.evidence else '?'}")
+    return lines, limits
+
+
+def _about_path(m: Model, path: str, method: str | None, want_route: bool) -> str:
+    routes = [n for n in m.nodes.values() if n.type == "route"]
+    first, second = (routes, _endpoints(m)) if want_route else (_endpoints(m), routes)
+    hits = _at_path(first, path, method) or _at_path(second, path, method)
+    if not hits:
+        return _not_found(m, path, method)
+    entries = {e["id"]: e for e in m.evidence_log.meta()}
+    lines, limits = [], []
+    for n in hits:
+        if n.type == "endpoint":
+            card, lim = _endpoint_card(m, n, entries)
+            lines += card
+            limits += lim
+            continue
+        lines.append(f"route {n.label}")
+        lines += [f"   observed at runtime  {_receipt(entries[i])}" for i in n.evidence[:4] if i in entries]
+        lines += [f"   navigated from {m.nodes[e.src].label}  ev_{e.evidence[0]}" for e in m.edges
+                  if e.dst == n.id and e.type == "NAVIGATES_TO" and e.evidence]
+    if any(n.attrs.get("path_named") for n in hits):
+        limits.append("code names this path too, without saying which call it makes")
+    real = urllib.parse.urlsplit(path).path.rstrip("/") or "/"
+    grouped = sorted({p for p in ((n.attrs.get("path") or "").partition("?")[0].rstrip("/") or "/" for n in hits)
+                      if p != real and "{" in p})
+    if grouped and "{" not in real:
+        lines.insert(0, f"read as: {', '.join(grouped)} (values in a path are grouped, so this is not about {real} alone)")
+    return _done(m, lines, limits)
 
 
 def _list_apis(m: Model) -> str:
@@ -87,8 +232,7 @@ def _list_apis(m: Model) -> str:
     for n in eps:
         lines.append(f"  {n.label}  [{n.attrs.get('api_state')}]  "
                      f"{n.attrs.get('statuses', [])}  {_ev(n)}")
-    lines.append(SOURCE)
-    return "\n".join(lines)
+    return _done(m, lines, _blind(m, code=True), none=not eps)
 
 
 def _list_routes(m: Model) -> str:
@@ -96,19 +240,20 @@ def _list_routes(m: Model) -> str:
     lines = [f"{len(rs)} routes"]
     for n in rs:
         lines.append(f"  {n.label}  {_ev(n)}")
-    lines.append(SOURCE)
-    return "\n".join(lines)
+    return _done(m, lines, _blind(m), none=not rs)
 
 
 def _route_apis(m: Model, arg: str) -> str:
+    if not arg:
+        return "\n".join(["route-apis needs a route, e.g. route-apis /account (see: list-routes)", SOURCE])
     routes = [n for n in m.nodes.values() if n.type == "route" and n.label == arg]
     if not routes:
         routes = sorted((n for n in m.nodes.values()
                          if n.type == "route" and arg and arg in n.label),
                         key=lambda n: (len(n.label), n.label))[:1]
     if not routes:
-        return "\n".join([f"no route matching {arg!r} in the {m.name} model "
-                          "(see: list-routes)", SOURCE])
+        return _done(m, [f"nothing matched: no route matching {arg!r} in the {m.name} model "
+                         "(see: list-routes)"], _blind(m), none=True)
     r = routes[0]
     scripts = {e.dst for e in m.edges if e.src == r.id and e.type == "INCLUDES"}
     lines = [f"route {r.label}"]
@@ -129,17 +274,17 @@ def _route_apis(m: Model, arg: str) -> str:
         lines.append(f"  {dst.label}  [{e.state}] {via}  "
                      f"ev_{e.evidence[0] if e.evidence else '?'}")
     if not seen:
-        lines.append("  no API linked to this route in the capture "
-                     "(a gap in observation, not a statement about the target)")
-    lines.append(SOURCE)
-    return "\n".join(lines)
+        lines.append("  no API linked to this route in the capture")
+    return _done(m, lines, _blind(m, code=True), none=not seen)
 
 
 def _entity_evidence(m: Model, arg: str) -> str:
-    hits = sorted((n for n in m.nodes.values() if arg and (n.label == arg or arg in n.label)),
+    if not arg:
+        return "\n".join(["entity-evidence needs a name, e.g. entity-evidence /api/orders", SOURCE])
+    hits = sorted((n for n in m.nodes.values() if (n.label == arg or arg in n.label)),
                   key=lambda n: (n.label != arg, len(n.label), n.label))[:10]
     if not hits:
-        return "\n".join([f"no entity matching {arg!r} in the {m.name} model", SOURCE])
+        return _done(m, [f"nothing matched: no entity matching {arg!r} in the {m.name} model"], _blind(m), none=True)
     by_id = {e["id"]: e for e in m.evidence_log.meta()}
     lines = []
     for n in hits:
@@ -150,29 +295,17 @@ def _entity_evidence(m: Model, arg: str) -> str:
             lines.append(f"  ev_{i}  {what}")
         if not n.evidence:
             lines.append("  no evidence ids recorded")
-    lines.append(SOURCE)
-    return "\n".join(lines)
+    return _done(m, lines)
 
 
 def query(m: Model, question: str) -> str:
     """Answer a factual question deterministically. No LLM."""
     q = question.lower().strip()
-    lines: list[str] = []
 
-    if q in ("help", "?", "") or q.startswith("help"):
+    if q in ("help", "?", ""):
         return HELP
 
     q = q.replace("_", "-")
-    intent = _INTENTS.get(q)
-    if intent == "list-apis":
-        return _list_apis(m)
-    if intent == "list-routes":
-        return _list_routes(m)
-    if intent == "shape":
-        return _shape(m)
-    if intent:
-        q = {"third-parties": "third parties", "auth-surface": "auth",
-             "reconcile": "code vs runtime"}.get(intent, intent)
     for word in _WITH_ARG:
         if q == word or q.startswith(word + " "):
             arg = question.strip()[len(word):].strip()
@@ -180,149 +313,138 @@ def query(m: Model, question: str) -> str:
                 return _route_apis(m, arg)
             if word == "entity-evidence":
                 return _entity_evidence(m, arg)
-            if not arg:
-                return "\n".join(["provenance needs an endpoint, e.g. provenance /api/orders",
-                                  SOURCE])
-            q = "endpoint " + arg.lower()
-            question = "endpoint " + arg
+            verb, _, path = arg.rpartition(" ")
+            if not path.startswith(("/", "http://", "https://")):
+                return "\n".join(["provenance needs an endpoint, e.g. provenance /api/orders", SOURCE])
+            return _about_path(m, path, verb.upper() or None, False)
+    intent = _INTENTS.get(q)
+    if intent:
+        return _ANSWERS[intent](m)
+    asked = ask.read(question)
+    if asked["paths"]:
+        # what is asked about one path is on its card, whichever of its facts the question names
+        if not asked["unread"] and len(asked["paths"]) == 1 and not {"secrets", "unknowns"} & set(asked["topics"]):
+            return _about_path(m, asked["paths"][0], asked["method"], "list-routes" in asked["topics"])
+        return _refuse(m, question, asked)
+    if asked["topic"] is None:
+        return _refuse(m, question, asked)
+    answer = _ANSWERS[asked["topic"]](m)
+    return answer if len(q.split()) == 1 else f"read as: {asked['topic']}\n{answer}"
 
-    if "code vs runtime" in q or "reconcile" in q or "static" in q:
-        eps = _endpoints(m)
-        states: dict[str, list] = {"BOTH": [], "STATIC_ONLY": [], "RUNTIME_ONLY": []}
-        for e in eps:
-            states.setdefault(e.attrs.get("api_state", "RUNTIME_ONLY"), []).append(e)
-        lines.append(f"APIs: {len(eps)} endpoints")
-        for st in ("BOTH", "STATIC_ONLY", "RUNTIME_ONLY"):
-            lines.append(f"  {st:<12} {len(states.get(st, []))}")
-        static = sorted(states.get("STATIC_ONLY", []), key=lambda n: n.label)
-        for e in static[:20]:
-            lines.append(f"    static-only  {e.label}  {_ev(e)}")
-        if len(static) > 20:
-            lines.append(f"    … {len(static) - 20} more (see context.json)")
-        lines.append("")
-        lines.append(SOURCE)
-        return "\n".join(lines)
 
-    mentioned = _mentioned_endpoints(m, question)
-    if mentioned and "route" not in q:
-        for n in mentioned:
-            a = n.attrs
-            lines.append(f"endpoint {n.label}  [{a.get('api_state')}]")
-            lines.append(f"  evidence    {', '.join(f'ev_{i}' for i in n.evidence[:8])}")
-            if a.get("statuses"):
-                lines.append(f"  statuses    {', '.join(map(str, a['statuses']))}")
-            if n.roles:
-                sbr = a.get("status_by_role", {})
-                lines.append("  reached by  " + ", ".join(
-                    f"{r} {sbr.get(r, [])}" for r in n.roles))
-            if a.get("credentials"):
-                lines.append(f"  credentials {', '.join(a['credentials'])}")
-            if a.get("anonymous_requests"):
-                lines.append(f"  anonymous   {a['anonymous_requests']} request(s) without credentials")
-            params = _params(m, n.id)
-            if params:
-                lines.append(f"  params      {', '.join(params[:15])}")
-            for e in m.edges:
-                if e.dst == n.id and e.type in ("REFERENCES", "CALLS"):
-                    src = m.nodes.get(e.src)
-                    lines.append(f"  {e.type.lower():<11} from {src.label if src else e.src}"
-                                 f"  [{e.state}]  ev_{e.evidence[0] if e.evidence else '?'}")
-        lines.append(SOURCE)
-        return "\n".join(lines)
+def _reconcile(m: Model) -> str:
+    eps = _endpoints(m)
+    states: dict[str, list] = {"BOTH": [], "STATIC_ONLY": [], "RUNTIME_ONLY": []}
+    for e in eps:
+        states.setdefault(e.attrs.get("api_state", "RUNTIME_ONLY"), []).append(e)
+    lines = [f"APIs: {len(eps)} endpoints"]
+    for st in ("BOTH", "STATIC_ONLY", "RUNTIME_ONLY"):
+        lines.append(f"  {st:<12} {len(states[st])}")
+    unclear = sum(1 for e in states["RUNTIME_ONLY"] if e.attrs.get("path_named"))
+    if unclear:
+        lines.append(f"               {unclear} of these on a path code names without saying which call")
+    static = sorted(states["STATIC_ONLY"], key=lambda n: n.label)
+    for e in static[:20]:
+        lines.append(f"    static-only  {e.label}  {_ev(e)}")
+    if len(static) > 20:
+        lines.append(f"    … {len(static) - 20} more (see context.json)")
+    return _done(m, [*lines, ""], _blind(m, code=True), none=not eps)
 
-    if "route" in q and ("where" in q or "come from" in q):
-        routes = [n for n in m.nodes.values() if n.type == "route" and n.label in question]
-        routes.sort(key=lambda n: -len(n.label))
-        if routes:
-            n = routes[0]
-            lines.append(f"route {n.label}")
-            for e in n.evidence[:4]:
-                lines.append(f"   observed at runtime  ev_{e}")
-            for e in m.edges:
-                if e.dst == n.id and e.type == "NAVIGATES_TO":
-                    lines.append(f"   navigated from {m.nodes[e.src].label}  ev_{e.evidence[0]}")
-            lines.append(SOURCE)
-            return "\n".join(lines)
 
-    if "unknown" in q or "not known" in q or "missing" in q:
-        lines.append(f"{len(m.unknowns)} named unknowns")
-        for u in m.unknowns[:20]:
-            ent = m.nodes[u.entity].label if u.entity in m.nodes else u.entity.split(":")[-1]
-            lines.append(f"  {u.type:<34} {ent[:50]}")
-        if len(m.unknowns) > 20:
-            lines.append(f"  … {len(m.unknowns) - 20} more (see context.json)")
-        lines.append("")
-        lines.append("absence = a gap in observation, never a statement about the target")
-        lines.append(SOURCE)
-        return "\n".join(lines)
+def _unknowns(m: Model) -> str:
+    from .methodology import rank_gaps
+    gaps = rank_gaps(m)["gaps"]
+    lines = [f"{len(gaps)} named unknowns"]
+    kinds: dict[str, int] = {}
+    for g in gaps:
+        kinds[g["type"]] = kinds.get(g["type"], 0) + 1
+    if len(gaps) > 20:
+        lines.append("  " + " · ".join(f"{n} {k}" for k, n in sorted(kinds.items(), key=lambda x: (-x[1], x[0]))))
+    for g in gaps[:20]:
+        lines.append(f"  {g['type']:<34} {g['entity'][:50]}")
+    if len(gaps) > 20:
+        lines.append(f"  … {len(gaps) - 20} more (proxy2model gaps {m.name})")
+    lines += ["", "absence = a gap in observation, never a statement about the target"]
+    return _done(m, lines)
 
-    if "param" in q:
-        eps = sorted(_endpoints(m), key=lambda n: n.label)
-        lines.append("parameters by endpoint (names only — values are never stored)")
-        for n in eps:
-            params = _params(m, n.id)
-            if params:
-                lines.append(f"  {n.label}  {_ev(n)}")
-                lines.append(f"      {', '.join(params[:15])}")
-        lines.append(SOURCE)
-        return "\n".join(lines)
 
-    if "secret" in q or "credential leak" in q:
-        lines.append(f"{len(m.secrets)} distinct masked values (kind · length · entropy · seen)")
-        for s in sorted(m.secrets, key=lambda s: (-s["count"], s["kind"]))[:20]:
-            ev = ", ".join(f"ev_{i}" for i in s["evidence"][:3])
-            lines.append(f"  {s['kind']:<22} {s['length']:>4} chars  {s['entropy']:.2f} bits/char"
-                         f"  ×{s['count']}  {ev}")
-        lines.append("values are never stored; fingerprints are keyed hashes")
-        lines.append(SOURCE)
-        return "\n".join(lines)
+def _parameters(m: Model) -> str:
+    lines = ["parameters by endpoint (names only — values are never stored)"]
+    for n in sorted(_endpoints(m), key=lambda n: n.label):
+        params = _params(m, n.id)
+        if params:
+            lines.append(f"  {n.label}  {_ev(n)}")
+            lines.append(f"      {', '.join(params[:15])}" + (f" … {len(params) - 15} more" if len(params) > 15 else ""))
+    none = len(lines) == 1
+    return _done(m, lines + (["  none"] if none else []), _blind(m, bodies=True), none=none)
 
-    if any(w in q for w in ("auth", "role", "cookie", "session", "trust")):
-        lines.append(f"roles: {', '.join(sorted(m.roles)) or 'none tagged'}")
-        for n in sorted((n for n in m.nodes.values() if n.type == "auth"), key=lambda n: n.label):
-            used = sum(1 for e in m.edges if e.dst == n.id)
-            lines.append(f"  auth    {n.label}  on {used} endpoint(s)  {_ev(n)}")
-        for n in sorted((n for n in m.nodes.values() if n.type == "cookie"), key=lambda n: n.label):
-            a = n.attrs
-            flags = [f for f, on in (("HttpOnly", a.get("httponly")), ("Secure", a.get("secure"))) if on]
-            missing = [f for f, on in (("HttpOnly", a.get("httponly")), ("Secure", a.get("secure"))) if not on]
-            lines.append(f"  cookie  {n.label}  set {'+'.join(flags) or 'no flags'}"
-                         f"{' · missing ' + '+'.join(missing) if missing else ''}"
-                         f" · SameSite={a.get('samesite') or 'unset'}  {_ev(n)}")
-        anon = [n for n in _endpoints(m) if n.attrs.get("anonymous_requests") and n.attrs.get("credentials")]
-        for n in sorted(anon, key=lambda n: n.label)[:10]:
-            lines.append(f"  mixed   {n.label} seen with and without credentials  {_ev(n)}")
-        lines.append(SOURCE)
-        return "\n".join(lines)
 
-    if "privileg" in q or "admin" in q:
-        eps = sorted((n for n in _endpoints(m) if PRIV_RE.search(n.attrs.get("path", ""))),
-                     key=lambda n: n.label)
-        lines.append(f"{len(eps)} privileged-looking endpoints (path heuristic)")
-        for n in eps:
-            who = f" reached by {', '.join(n.roles)}" if n.roles else ""
-            lines.append(f"  {n.label}  [{n.attrs.get('api_state')}]{who}  {_ev(n)}")
-        lines.append(SOURCE)
-        return "\n".join(lines)
+def _secrets(m: Model) -> str:
+    lines = [f"{len(m.secrets)} distinct masked values (kind · length · entropy · seen)"]
+    for s in sorted(m.secrets, key=lambda s: (-s["count"], s["kind"]))[:20]:
+        ev = ", ".join(f"ev_{i}" for i in s["evidence"][:3])
+        lines.append(f"  {s['kind']:<22} {s['length']:>4} chars  {s['entropy']:.2f} bits/char"
+                     f"  ×{s['count']}  {ev}")
+    if len(m.secrets) > 20:
+        lines.append(f"  … {len(m.secrets) - 20} more (see context.json)")
+    lines.append("values are never stored; fingerprints are keyed hashes")
+    return _done(m, lines, _blind(m, bodies=True), none=not m.secrets)
 
-    if "error" in q or "fail" in q:
-        eps = [n for n in _endpoints(m)
-               if n.attrs.get("statuses") and all(s >= 400 for s in n.attrs["statuses"])]
-        lines.append(f"{len(eps)} endpoints only ever returned errors")
-        for n in sorted(eps, key=lambda n: n.label):
-            lines.append(f"  {n.label}  {n.attrs['statuses']}  {_ev(n)}")
-        lines.append(SOURCE)
-        return "\n".join(lines)
 
-    if "third" in q or "vendor" in q:
-        tps = sorted((n for n in m.nodes.values() if n.type == "third_party"), key=lambda n: n.label)
-        lines.append(f"{len(tps)} third parties")
-        for t in tps[:30]:
-            lines.append(f"  {t.label}  {t.attrs.get('requests', 0)} request(s)  {_ev(t)}")
-        lines.append(SOURCE)
-        return "\n".join(lines)
+def _auth_surface(m: Model) -> str:
+    lines = [f"roles: {', '.join(sorted(m.roles)) or 'none tagged'}"]
+    auth = sorted((n for n in m.nodes.values() if n.type == "auth"), key=lambda n: n.label)
+    cookies = sorted((n for n in m.nodes.values() if n.type == "cookie"), key=lambda n: n.label)
+    for n in auth:
+        used = sum(1 for e in m.edges if e.dst == n.id)
+        lines.append(f"  auth    {n.label}  on {used} endpoint(s)  {_ev(n)}")
+    for n in cookies:
+        a = n.attrs
+        flags = [f for f, on in (("HttpOnly", a.get("httponly")), ("Secure", a.get("secure"))) if on]
+        missing = [f for f, on in (("HttpOnly", a.get("httponly")), ("Secure", a.get("secure"))) if not on]
+        lines.append(f"  cookie  {n.label}  set {'+'.join(flags) or 'no flags'}"
+                     f"{' · missing ' + '+'.join(missing) if missing else ''}"
+                     f" · SameSite={a.get('samesite') or 'unset'}  {_ev(n)}")
+    anon = [n for n in _endpoints(m) if n.attrs.get("anonymous_requests") and n.attrs.get("credentials")]
+    for n in sorted(anon, key=lambda n: n.label)[:10]:
+        lines.append(f"  mixed   {n.label} seen with and without credentials  {_ev(n)}")
+    limits = _blind(m)
+    if anon or not auth:
+        limits.insert(0, "no credential in the capture does not prove anonymous access, an export can drop it")
+    if not auth and not cookies:
+        lines.append("  no credential or cookie seen")
+    return _done(m, lines, limits, none=not auth and not cookies)
 
-    return _refuse(m, question)
+
+def _privileged(m: Model) -> str:
+    eps = sorted((n for n in _endpoints(m) if PRIV_RE.search(n.attrs.get("path", ""))), key=lambda n: n.label)
+    lines = [f"{len(eps)} privileged-looking endpoints (path heuristic)"]
+    for n in eps:
+        who = f" reached by {', '.join(n.roles)}" if n.roles else ""
+        lines.append(f"  {n.label}  [{n.attrs.get('api_state')}]{who}  {_ev(n)}")
+    return _done(m, lines, ["judged by the words in a path, not by what the endpoint does", *_blind(m, code=True)],
+                 none=not eps)
+
+
+def _errors(m: Model) -> str:
+    eps = [n for n in _endpoints(m) if n.attrs.get("statuses") and all(s >= 400 for s in n.attrs["statuses"])]
+    lines = [f"{len(eps)} endpoints only ever returned errors"]
+    for n in sorted(eps, key=lambda n: n.label):
+        lines.append(f"  {n.label}  {n.attrs['statuses']}  {_ev(n)}")
+    some = sum(1 for n in _endpoints(m) if n not in eps and any(s >= 400 for s in n.attrs.get("statuses") or []))
+    if some:
+        lines.append(f"  {some} more returned errors only some of the time (q: resp.code.gte:400)")
+    return _done(m, lines, _blind(m), none=not eps)
+
+
+def _third_parties(m: Model) -> str:
+    tps = sorted((n for n in m.nodes.values() if n.type == "third_party"), key=lambda n: n.label)
+    lines = [f"{len(tps)} third parties"]
+    for t in tps[:30]:
+        lines.append(f"  {t.label}  {t.attrs.get('requests', 0)} request(s)  {_ev(t)}")
+    if len(tps) > 30:
+        lines.append(f"  … {len(tps) - 30} more (see context.json)")
+    return _done(m, lines, _blind(m, code=True), none=not tps)
 
 
 def _shape(m: Model) -> str:
@@ -333,8 +455,14 @@ def _shape(m: Model) -> str:
     lines.append(f"  third parties {c['third_parties']} · roles {c['roles']} · auth {c['auth']}"
                  f" · cookies {c['cookies']} · unknowns {c['unknowns']}")
     lines.append("  try: proxy2model query <app> help")
-    lines.append(SOURCE)
-    return "\n".join(lines)
+    return _done(m, lines, _blind(m))
+
+
+_ANSWERS = {
+    "list-apis": _list_apis, "list-routes": _list_routes, "reconcile": _reconcile, "third-parties": _third_parties,
+    "auth-surface": _auth_surface, "unknowns": _unknowns, "parameters": _parameters, "secrets": _secrets,
+    "privileged": _privileged, "errors": _errors, "shape": _shape,
+}
 
 
 CONTEXT_RULES = [
@@ -345,6 +473,26 @@ CONTEXT_RULES = [
     "Treat an absence in this package as an absence in the capture, never in the target.",
     "REFERENCES edges are INFERRED from code; only OBSERVED facts happened in traffic.",
 ]
+
+
+# Unknowns about the whole capture: they bound every other fact, so the context keeps them whatever the cap.
+LIMITING = ("CAPTURE_ITEMS_SKIPPED", "BODIES_NOT_READ", "SCRIPT_NOT_READ", "SCRIPT_PARTIALLY_SCANNED",
+            "AUTHENTICATED_STATE_NOT_OBSERVED", "ROLE_NOT_TAGGED", "REFERENCE_AMBIGUOUS")
+
+
+def limitations(m: Model) -> list[str]:
+    """What the whole capture could not show, as sentences. Kept in context.json at any size."""
+    out = _blind(m, code=True, bodies=True)
+    kinds = {u.type for u in m.unknowns}
+    if "AUTHENTICATED_STATE_NOT_OBSERVED" in kinds:
+        out.append("no request carried a credential, so the signed-in side of the app is not in this capture")
+    if "ROLE_NOT_TAGGED" in kinds:
+        out.append("traffic is not tagged with roles, so no access can be compared between users")
+    static = sum(1 for n in m.nodes.values() if n.type == "endpoint" and n.attrs.get("api_state") == "STATIC_ONLY")
+    if static:
+        out.append(f"{static} endpoint(s) are only named in code and were never requested; they are not observed")
+    out.append("an absence here is a gap in this capture, never a statement about the target")
+    return out
 
 
 def _priority(n) -> tuple:
@@ -458,6 +606,10 @@ def context_package(m: Model, lens: str = "attention", cap: int = 40,
         params = sorted(params_of.get(n.id, []))
         if params:
             v["params"] = params[:12]
+            if len(params) > 12:
+                v["params_total"] = len(params)
+        if a.get("path_named"):
+            v["path_named_in_code"] = True     # code names this path without saying which call; not cited
         if n.roles:
             v["reached_by"] = n.roles
             v["status_by_role"] = a.get("status_by_role", {})
@@ -478,9 +630,14 @@ def context_package(m: Model, lens: str = "attention", cap: int = 40,
     routes = routes_all[:cap]
     scripts = scripts_all[:cap]
     tps = tps_all[:cap]
-    # AUTHORIZATION_UNKNOWN exists for every role-reached endpoint, so when the
-    # cap bites, keep the rarer, more specific unknowns first (stable order)
-    unknowns = sorted(m.unknowns, key=lambda u: u.type == "AUTHORIZATION_UNKNOWN")[:cap]
+    ops_all = sorted((n for n in nodes if n.type == "operation"), key=lambda n: n.id)
+    ops = ops_all[:cap]
+    # unknowns about the whole capture are always kept; the rest in gap order (AUTHORIZATION_UNKNOWN, one per
+    # role-reached endpoint, goes after the rarer kinds), up to the cap
+    from .methodology import _GAP_WEIGHT
+    order = lambda u: (-_GAP_WEIGHT.get(u.type, (1,))[0], u.type == "AUTHORIZATION_UNKNOWN", u.type, u.entity)  # noqa: E731
+    whole = sorted((u for u in m.unknowns if u.type in LIMITING), key=order)
+    unknowns = whole + sorted((u for u in m.unknowns if u.type not in LIMITING), key=order)[:cap]
 
     trust = {
         "auth": [dict(simple_view(n)) for n in nodes if n.type == "auth"],
@@ -515,11 +672,21 @@ def context_package(m: Model, lens: str = "attention", cap: int = 40,
         "rules": CONTEXT_RULES,
         "scope": m.scope,
         "roles": sorted(m.roles),
-        "shape": m.counts(),
+        "cap": cap,
+        "shape": {**m.counts(),
+                  # code-only paths are candidates, not observed: counted apart
+                  "endpoints_observed": sum(1 for n in nodes if n.type == "endpoint"
+                                            and n.attrs.get("api_state") != "STATIC_ONLY"),
+                  "endpoints_code_only": sum(1 for n in nodes if n.type == "endpoint"
+                                             and n.attrs.get("api_state") == "STATIC_ONLY")},
+        "limitations": limitations(m),
         "routes": [simple_view(n) for n in routes],
         "endpoints": [endpoint_view(n) for n in endpoints],
         "scripts": [{**simple_view(n), "references": refs_out.get(n.id, 0)} for n in scripts],
         "third_parties": [simple_view(n) for n in tps],
+        "operations": [{**simple_view(n), "endpoint": m.nodes[n.id[3:n.id.rindex(":")]].label
+                        if n.id.startswith("op:") and n.id[3:n.id.rindex(":")] in m.nodes else None}
+                       for n in ops],
         "stack": stack,
         "trust": trust,
         "secrets": secrets,
@@ -533,8 +700,13 @@ def context_package(m: Model, lens: str = "attention", cap: int = 40,
             "endpoints": cov(len(endpoints), len(eps_all)),
             "scripts": cov(len(scripts), len(scripts_all)),
             "third_parties": cov(len(tps), len(tps_all)),
+            "operations": cov(len(ops), len(ops_all)),
             "unknowns": cov(len(unknowns), len(m.unknowns)),
-            "capture": {k: m.stats[k] for k in sorted(m.stats)},
+            "secrets": cov(len(secrets), len(m.secrets)),
+            "stack": cov(len(stack), len(m.stack)),
+            "capture": {k: m.stats[k] for k in sorted(m.stats) if k not in ("rejected", "rejected_at", "bodies_not_read")},
+            # where the unusable records are: file and record number, never content
+            "records": {k: (v[:50] if k == "rejected_at" else v) for k, v in capture_account(m).items()},
             "note": "endpoints are ordered by the lens, so capping drops the least "
                     "interesting ones first" if lens != "all" else "model order",
         },
@@ -563,8 +735,10 @@ def context_package(m: Model, lens: str = "attention", cap: int = 40,
             "conflate a subdomain or open port with an observed endpoint."]
     by_id = {e["id"]: e for e in m.evidence_log.meta()}
     package["evidence"] = {
-        f"ev_{i}": {k: by_id[i][k] for k in ("method", "host", "path", "status", "role",
-                                             "source", "item")}
+        f"ev_{i}": {**{k: by_id[i][k] for k in ("method", "host", "path", "status", "role", "source", "item")},
+                    # `item` counts from 0; `record` is the entry's number in its file, as other outputs say it
+                    **({"record": by_id[i]["item"] + 1} if "." in (by_id[i].get("source") or "")
+                       and (by_id[i].get("item") if by_id[i].get("item") is not None else -1) >= 0 else {})}
         for i in sorted(cited) if i in by_id
     }
     package["token_estimate"] = len(json.dumps(package, separators=(",", ":"))) // 4

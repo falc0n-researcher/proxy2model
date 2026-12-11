@@ -1,0 +1,1352 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/falc0n-researcher/proxy2model/schema/model-v1.schema.json",
+  "title": "proxy2model model, schema v1",
+  "description": "The contract proxy2model emits for tools that read a model. Every endpoint and parameter cites at least one evidence reference. See schema/README.md for the canonical rules (ids, digests, templating, cross-role).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "generator",
+    "target",
+    "captured_at",
+    "roles",
+    "endpoints",
+    "receipts",
+    "notes"
+  ],
+  "properties": {
+    "schema_version": {
+      "description": "SemVer of this schema. A consumer accepts any 1.x.",
+      "type": "string",
+      "pattern": "^1\\.\\d+\\.\\d+$"
+    },
+    "generator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "enum": [
+            "proxy2model"
+          ]
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "target": {
+      "description": "Origin of the app's primary host, e.g. https://shop.example.com",
+      "type": "string",
+      "pattern": "^https?://[^/\\s]+$"
+    },
+    "captured_at": {
+      "description": "Time of the latest request in the capture (ISO 8601), or null when the capture recorded none.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "roles": {
+      "description": "Every role (session) the capture holds, sorted.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/role"
+      },
+      "uniqueItems": true
+    },
+    "endpoints": {
+      "description": "Sorted by host, path_template, method.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Endpoint"
+      }
+    },
+    "receipts": {
+      "description": "The masked request behind each evidence reference, keyed by request_digest. Every request_digest cited anywhere in the model has an entry here.",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/digest"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/Receipt"
+      }
+    },
+    "notes": {
+      "description": "What the capture could not show. A note is an absence or a gap, not a claim, so evidence is optional.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Note"
+      }
+    },
+    "surface": {
+      "$ref": "#/$defs/Surface"
+    },
+    "capture": {
+      "$ref": "#/$defs/Capture"
+    }
+  },
+  "$defs": {
+    "role": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,64}$"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "method": {
+      "description": "Upper-case HTTP method; `*` only on a named_but_unreached endpoint whose call site does not say.",
+      "type": "string",
+      "pattern": "^(?:[A-Z]{1,20}|\\*)$"
+    },
+    "status_family": {
+      "enum": [
+        "1xx",
+        "2xx",
+        "3xx",
+        "4xx",
+        "5xx"
+      ]
+    },
+    "Endpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "method",
+        "host",
+        "path_template",
+        "params",
+        "status_families",
+        "state",
+        "named_in_js",
+        "roles_seen",
+        "status_by_role",
+        "cross_role_flag",
+        "cross_role_reason",
+        "evidence"
+      ],
+      "properties": {
+        "id": {
+          "description": "ep_ + first 12 hex of sha256(\"METHOD host path_template\").",
+          "type": "string",
+          "pattern": "^ep_[0-9a-f]{12}$"
+        },
+        "method": {
+          "$ref": "#/$defs/method"
+        },
+        "host": {
+          "description": "Host the endpoint lives on; `{base}` when code keeps the base URL in a variable.",
+          "type": "string",
+          "minLength": 1
+        },
+        "path_template": {
+          "type": "string",
+          "pattern": "^/"
+        },
+        "params": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Param"
+          }
+        },
+        "status_families": {
+          "description": "Sorted. Empty only for a named_but_unreached endpoint.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/status_family"
+          },
+          "uniqueItems": true
+        },
+        "state": {
+          "enum": [
+            "observed",
+            "named_but_unreached"
+          ]
+        },
+        "named_in_js": {
+          "description": "The page's code names this endpoint.",
+          "type": "boolean"
+        },
+        "roles_seen": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/role"
+          },
+          "uniqueItems": true
+        },
+        "status_by_role": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/role"
+          },
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/status_family"
+            },
+            "uniqueItems": true
+          }
+        },
+        "cross_role_flag": {
+          "type": "boolean"
+        },
+        "cross_role_reason": {
+          "description": "partial_reach: some roles reached it and others never did. status_divergence: every role reached it and they got different status families.",
+          "enum": [
+            null,
+            "partial_reach",
+            "status_divergence"
+          ]
+        },
+        "evidence": {
+          "description": "Traffic refs first (requests that hit it), then js_reference refs (scripts that name it).",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/EvidenceRef"
+          }
+        },
+        "evidence_count": {
+          "description": "Total evidence when `evidence` was capped; absent when nothing was left out.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "path_named_in_js": {
+          "description": "Code names this path, but not which method or host it calls, and more than one was observed. No code reference is cited.",
+          "const": true
+        },
+        "unnamed_operations": {
+          "description": "Kinds of GraphQL operation sent without a name.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "mutation",
+              "persisted query",
+              "query",
+              "subscription"
+            ]
+          }
+        },
+        "operations": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,80}$"
+          },
+          "description": "GraphQL operation names this endpoint's requests sent (operationName, or the name in the query). Optional; 1.1.0."
+        },
+        "response_fields": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[1-5][0-9]{2}$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "maxProperties": 200,
+            "propertyNames": {
+              "pattern": "^\\$"
+            },
+            "additionalProperties": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "string",
+                  "integer",
+                  "number",
+                  "boolean",
+                  "uuid",
+                  "email",
+                  "jwt",
+                  "base64"
+                ]
+              }
+            }
+          },
+          "description": "Per status code, each JSON response leaf as a JSONPath ($.user.id, $.items[].sku) and the types its values had. Types are read before masking and the values dropped: names and types only. Keys that look like values become {key}. Optional; 1.1.0."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "named_but_unreached"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "named_in_js": {
+                "const": true
+              },
+              "status_families": {
+                "maxItems": 0
+              },
+              "roles_seen": {
+                "maxItems": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "observed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "method": {
+                "pattern": "^[A-Z]{1,20}$"
+              },
+              "status_families": {
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "cross_role_flag": {
+                "const": false
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "cross_role_reason": {
+                "const": null
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "cross_role_reason": {
+                "enum": [
+                  "partial_reach",
+                  "status_divergence"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Param": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "location",
+        "example",
+        "evidence_ref"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "location": {
+          "enum": [
+            "query",
+            "body",
+            "header",
+            "path",
+            "cookie"
+          ]
+        },
+        "example": {
+          "description": "A masked example value, or null.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "evidence_ref": {
+          "$ref": "#/$defs/EvidenceRef"
+        }
+      }
+    },
+    "EvidenceRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "request_digest",
+        "ts",
+        "kind"
+      ],
+      "properties": {
+        "source": {
+          "description": "Where the request came from.",
+          "enum": [
+            "burp",
+            "har",
+            "caido",
+            "zap",
+            "mitmproxy",
+            "logger",
+            "browse",
+            "crawl",
+            "other"
+          ]
+        },
+        "request_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "ts": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "description": "traffic: this request hit the endpoint. js_reference: this script response names it.",
+          "enum": [
+            "traffic",
+            "js_reference"
+          ]
+        }
+      }
+    },
+    "Receipt": {
+      "description": "A masked request and response. No secret value is ever present.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "request_digest",
+        "source",
+        "method",
+        "url",
+        "status",
+        "role",
+        "ts",
+        "request",
+        "response"
+      ],
+      "properties": {
+        "request_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "source": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "status": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "role": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/role"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ts": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "request": {
+          "$ref": "#/$defs/Pane"
+        },
+        "response": {
+          "$ref": "#/$defs/Pane"
+        },
+        "record": {
+          "description": "The request's record number in its capture file, from 1.",
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "Pane": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "headers",
+        "body",
+        "truncated"
+      ],
+      "properties": {
+        "headers": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "body": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "gap": {
+          "description": "Why this body is not here to read: not in the capture, not decodable, or cut short. Absent when the capture holds the body, a genuinely empty one included.",
+          "enum": [
+            "missing",
+            "unreadable",
+            "partial"
+          ]
+        }
+      }
+    },
+    "Note": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "subject",
+        "text",
+        "next_step"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]*$"
+        },
+        "subject": {
+          "description": "An endpoint id, or app:<name>.",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "next_step": {
+          "type": "string"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EvidenceRef"
+          }
+        }
+      }
+    },
+    "ByType": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "page": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "api": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "script": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "asset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "preflight": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "Surface": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "counts",
+        "pages",
+        "linked_pages",
+        "scripts",
+        "hosts",
+        "third_parties",
+        "cookies",
+        "auth",
+        "tech",
+        "security_headers",
+        "parameters",
+        "forms"
+      ],
+      "properties": {
+        "counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "requests",
+            "first_party",
+            "third_party",
+            "by_type",
+            "probes",
+            "bot_detection"
+          ],
+          "properties": {
+            "requests": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "first_party": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "third_party": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "by_type": {
+              "$ref": "#/$defs/ByType"
+            },
+            "probes": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Requests set aside as a scanner's payloads (traversal, injection, TRACE): kept as evidence, never in the map."
+            },
+            "bot_detection": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Requests set aside as bot-detection sensor traffic (Akamai, Cloudflare challenge, PerimeterX, Kasada, Imperva)."
+            }
+          }
+        },
+        "pages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "host",
+              "path",
+              "title",
+              "statuses",
+              "roles",
+              "count",
+              "evidence"
+            ],
+            "properties": {
+              "host": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "statuses": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "roles": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/role"
+                }
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "evidence": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/EvidenceRef"
+                }
+              }
+            }
+          }
+        },
+        "linked_pages": {
+          "description": "First-party pages a captured page links to that the capture never opened.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "host",
+              "path",
+              "evidence"
+            ],
+            "properties": {
+              "host": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "evidence": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/EvidenceRef"
+                }
+              }
+            }
+          }
+        },
+        "scripts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "host",
+              "path",
+              "first_party",
+              "count",
+              "names_endpoints",
+              "library",
+              "evidence"
+            ],
+            "properties": {
+              "host": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "first_party": {
+                "type": "boolean"
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "names_endpoints": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "library": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "evidence": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/EvidenceRef"
+                }
+              }
+            }
+          }
+        },
+        "hosts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "host",
+              "first_party",
+              "requests",
+              "schemes",
+              "by_type",
+              "status_families",
+              "server",
+              "evidence"
+            ],
+            "properties": {
+              "host": {
+                "type": "string"
+              },
+              "first_party": {
+                "type": "boolean"
+              },
+              "requests": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "schemes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "by_type": {
+                "$ref": "#/$defs/ByType"
+              },
+              "status_families": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/status_family"
+                }
+              },
+              "server": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "evidence": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/EvidenceRef"
+                }
+              }
+            }
+          }
+        },
+        "third_parties": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "domain",
+              "vendor",
+              "category",
+              "hosts",
+              "requests",
+              "by_type",
+              "evidence"
+            ],
+            "properties": {
+              "domain": {
+                "type": "string"
+              },
+              "vendor": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "category": {
+                "type": "string"
+              },
+              "hosts": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "requests": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "by_type": {
+                "$ref": "#/$defs/ByType"
+              },
+              "evidence": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/EvidenceRef"
+                }
+              }
+            }
+          }
+        },
+        "cookies": {
+          "description": "Names and attributes only; values are never kept.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "purpose",
+              "set_by",
+              "sent_to",
+              "http_only",
+              "secure",
+              "same_site",
+              "persistent",
+              "evidence"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "purpose": {
+                "enum": [
+                  "session",
+                  "anti-forgery",
+                  "tracking",
+                  "other"
+                ]
+              },
+              "set_by": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "sent_to": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "http_only": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "secure": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "same_site": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "persistent": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "evidence": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/EvidenceRef"
+                }
+              }
+            }
+          }
+        },
+        "auth": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "schemes",
+            "flows"
+          ],
+          "properties": {
+            "schemes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "requests",
+                  "roles",
+                  "evidence"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "requests": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "roles": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/role"
+                    }
+                  },
+                  "evidence": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "$ref": "#/$defs/EvidenceRef"
+                    }
+                  }
+                }
+              }
+            },
+            "flows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "method",
+                  "host",
+                  "path",
+                  "why",
+                  "statuses",
+                  "evidence"
+                ],
+                "properties": {
+                  "method": {
+                    "$ref": "#/$defs/method"
+                  },
+                  "host": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "why": {
+                    "type": "string"
+                  },
+                  "statuses": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  },
+                  "evidence": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "$ref": "#/$defs/EvidenceRef"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tech": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "category",
+              "version",
+              "how",
+              "evidence"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "category": {
+                "type": "string"
+              },
+              "version": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "how": {
+                "type": "string"
+              },
+              "evidence": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/EvidenceRef"
+                }
+              }
+            }
+          }
+        },
+        "security_headers": {
+          "description": "Per header: how many of the app's HTML pages sent it. An observation, not a finding.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "present",
+              "missing",
+              "values",
+              "evidence"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "present": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "missing": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "values": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "evidence": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/EvidenceRef"
+                }
+              }
+            }
+          }
+        },
+        "parameters": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "location",
+              "count",
+              "where",
+              "example",
+              "evidence"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "location": {
+                "enum": [
+                  "query",
+                  "body"
+                ]
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "where": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "example": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "evidence": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/EvidenceRef"
+                }
+              }
+            }
+          }
+        },
+        "forms": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "page",
+              "action",
+              "method",
+              "inputs",
+              "evidence"
+            ],
+            "properties": {
+              "page": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              },
+              "method": {
+                "type": "string"
+              },
+              "inputs": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "evidence": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/EvidenceRef"
+                }
+              }
+            }
+          }
+        }
+      },
+      "description": "Optional (since 1.1.0): what the capture shows about the app besides its API endpoints. Every item cites the requests that show it."
+    },
+    "Capture": {
+      "description": "Where every record of the capture went. records = modeled + noise + excluded + rejected.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "records",
+        "modeled",
+        "noise",
+        "excluded",
+        "rejected",
+        "complete",
+        "rejected_reasons",
+        "rejected_at",
+        "bodies_not_read"
+      ],
+      "properties": {
+        "records": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "modeled": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "noise": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Set aside: a scanner's probes and bot-detection sensor traffic."
+        },
+        "excluded": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Left out by a tool or source filter."
+        },
+        "rejected": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unaccounted": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Present only when the counts do not add up."
+        },
+        "complete": {
+          "type": "boolean",
+          "description": "False when a request got no answer or a record could not be read."
+        },
+        "rejected_reasons": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "no_response": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "not_http": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "unreadable": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "rejected_at": {
+          "description": "The first rejected records, by number.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "source",
+              "record",
+              "reason"
+            ],
+            "properties": {
+              "source": {
+                "type": "string"
+              },
+              "record": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "reason": {
+                "enum": [
+                  "no_response",
+                  "not_http",
+                  "unreadable"
+                ]
+              }
+            }
+          }
+        },
+        "bodies_not_read": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "request": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "missing": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "unreadable": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "partial": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "response": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "missing": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "unreadable": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "partial": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

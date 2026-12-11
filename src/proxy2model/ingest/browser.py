@@ -58,6 +58,52 @@ _CANDIDATES = [
 ]
 
 
+_PROFILE_PREFIXES = ("proxy2model-browser-", "b2m-chrome-")
+_OWNER = ".proxy2model-owner"
+
+
+def _owner_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def sweep_profiles(tmpdir: str | None = None) -> int:
+    """Remove throwaway browser profiles a killed session left: they hold that session's real cookies. Only ours
+    (by name and owner file), only when the process that made it is gone. Returns how many went."""
+    tmpdir = tmpdir or tempfile.gettempdir()
+    gone = 0
+    for name in os.listdir(tmpdir) if os.path.isdir(tmpdir) else ():
+        path = os.path.join(tmpdir, name)
+        if not name.startswith(_PROFILE_PREFIXES) or not os.path.isdir(path) or os.path.islink(path):
+            continue
+        try:
+            with open(os.path.join(path, _OWNER), encoding="utf-8") as f:
+                pid = int(f.read().strip() or 0)
+            if os.stat(path).st_uid != os.getuid():
+                continue
+        except (OSError, ValueError):
+            continue                                   # not one this version made: leave it
+        if pid and not _owner_alive(pid):
+            shutil.rmtree(path, ignore_errors=True)
+            gone += not os.path.exists(path)
+    return gone
+
+
+def throwaway_profile(prefix: str = "proxy2model-browser-") -> str:
+    """A private (0700) profile folder for one session, marked with this process so a later run can clean it up
+    if this one is killed before it can."""
+    sweep_profiles()
+    path = tempfile.mkdtemp(prefix=prefix)
+    with open(os.path.join(path, _OWNER), "w", encoding="utf-8") as f:
+        f.write(str(os.getpid()))
+    return path
+
+
 def find_chrome(explicit: str | None = None) -> str | None:
     for c in ([explicit] if explicit else []) + [os.environ.get("PROXY2MODEL_CHROME")] + _CANDIDATES:
         if not c:
@@ -353,11 +399,27 @@ _BACKGROUND = re.compile(r"socket\.io|sockjs|transport=(?:polling|websocket)|/si
 class _Rec:
     """One request as the browser made it, assembled from several DevTools events."""
     __slots__ = ("id", "req", "extra_req", "resp", "extra_resp", "body", "b64", "rtype", "done", "failed",
-                 "post", "redirect")
+                 "post", "redirect", "gap")
 
     def __init__(self, rid):
         self.id, self.req, self.extra_req, self.resp, self.extra_resp = rid, None, None, None, None
         self.body, self.b64, self.rtype, self.done, self.failed, self.post, self.redirect = b"", False, "", False, False, None, False
+        self.gap = ""        # "missing" (DevTools gave no body), "unreadable" or "partial" (cut at the size limit)
+
+
+def take_body(rec: _Rec, reply: dict | None, limit: int) -> None:
+    """Fill `rec.body` from a Network.getResponseBody reply, saying why when the whole body is not there."""
+    if not reply or "body" not in reply:
+        rec.body, rec.gap = b"", "missing"
+        return
+    body = reply.get("body") or ""
+    try:
+        rec.body = base64.b64decode(body) if reply.get("base64Encoded") else body.encode("utf-8", "replace")
+    except ValueError:
+        rec.body, rec.gap = b"", "unreadable"
+        return
+    if len(rec.body) > limit:
+        rec.body, rec.gap = rec.body[:limit], "partial"
 
 
 def rec_to_item(rec: _Rec, in_scope) -> Element | None:
@@ -399,6 +461,9 @@ def rec_to_item(rec: _Rec, in_scope) -> Element | None:
         SubElement(item, tag).text = val
     SubElement(item, "request", {"base64": "true"}).text = base64.b64encode(raw_req).decode()
     SubElement(item, "response", {"base64": "true"}).text = base64.b64encode(raw_resp).decode()
+    bodiless = req["method"] == "HEAD" or status < 200 or 300 <= status < 400 or status == 204
+    if rec.gap and not (bodiless and rec.gap == "missing"):
+        SubElement(item, "response_gap").text = rec.gap     # read by the parser: the body is not all here
     return item
 
 
@@ -436,7 +501,7 @@ class BrowserCrawler(Crawler):
             self.cdp = CDP(WebSocket(self.attach))
             self.cdp.urgent = self._handle
             return
-        self.tmp = tempfile.mkdtemp(prefix="b2m-chrome-")
+        self.tmp = throwaway_profile("b2m-chrome-")
         extra = ["--window-size=1366,900", "--disable-popup-blocking"]
         if self.cfg.insecure:
             extra.append("--ignore-certificate-errors")
@@ -608,11 +673,9 @@ class BrowserCrawler(Crawler):
             return
         try:
             r = self._page("Network.getResponseBody", {"requestId": rec.id}, 15)
-            body = r.get("body", "")
-            rec.body = base64.b64decode(body) if r.get("base64Encoded") else body.encode("utf-8", "replace")
-            rec.body = rec.body[: self.cfg.max_body]
         except (RuntimeError, TimeoutError, ValueError):
-            pass
+            r = None
+        take_body(rec, r, self.cfg.max_body)
         if rec.req and rec.req.get("hasPostData") and rec.post is None:
             try:
                 rec.post = self._page("Network.getRequestPostData", {"requestId": rec.id}, 5).get("postData")

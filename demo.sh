@@ -40,6 +40,10 @@ echo "  ... (proxy2model cross-role juiceshop --low anon --high user --all)"
 step "diff: what signing in added to the app's surface"
 run diff juiceshop demo-anon demo-user --out "$out" | head -n 9
 
+step "outputs: $out/juiceshop/"
+echo "  report.html  model.json  model.v1.json  context.json  openapi.json  graph.db  exports/  inputs/"
+echo "  every value is masked, but hostnames, paths and names stay: check docs/model.md (section 12) before sharing"
+
 report="$out/juiceshop/report.html"
 step "report: $report"
 case "$(uname -s)" in

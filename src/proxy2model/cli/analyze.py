@@ -46,6 +46,9 @@ def cmd_q(args) -> int:
             print(f"error: {e}", file=sys.stderr)
             return 2
         print(bql.render_json(res) if args.format == "json" else bql.render_text(res))
+        if args.format != "json" and not res.rows and res.kind != "text":
+            for line in bql.explain_empty(conn, text):
+                print(line)
         return 0
 
     try:
@@ -83,6 +86,10 @@ def cmd_crossrole(args) -> int:
         return 2
     m = _reload(path)
     if m is None:
+        return 2
+    if args.low == args.high:
+        print(f"--low and --high are both {args.low!r}; compare two different roles "
+              f"(model has: {', '.join(sorted(m.roles)) or 'none'})", file=sys.stderr)
         return 2
     missing = [r for r in (args.low, args.high) if r not in m.roles]
     if missing:
@@ -352,6 +359,37 @@ def cmd_methodology(args) -> int:
     return 0
 
 
+def cmd_export_v1(args) -> int:
+    """The model in the shared v1 schema (schema/model-v1.schema.json), checked before it is written."""
+    from ..core.v1 import to_v1, check, dumps
+    path = _model_path(args)
+    if path is None:
+        return 2
+    m = _reload(path)
+    if m is None:
+        return 2
+    doc = to_v1(m)
+    problems = check(doc)
+    if problems:
+        for p in problems:
+            print(ui.error(p), file=sys.stderr)
+        return 1
+    if args.output in (None, "-"):
+        sys.stdout.write(dumps(doc))
+        return 0
+    try:
+        with atomic_write(args.output) as f:
+            f.write(dumps(doc))
+    except OSError as e:
+        print(ui.error(f"could not write {args.output}: {e}"), file=sys.stderr)
+        return 2
+    unreached = sum(e["state"] == "named_but_unreached" for e in doc["endpoints"])
+    flagged = sum(e["cross_role_flag"] for e in doc["endpoints"])
+    print(ui.ok(f"wrote {args.output}  ({len(doc['endpoints'])} endpoints, {unreached} named but unreached, "
+                f"{flagged} cross-role flags, {len(doc['receipts'])} receipts)"), file=sys.stderr)
+    return 0
+
+
 def cmd_openapi(args) -> int:
     path = _model_path(args)
     if path is None:
@@ -387,10 +425,16 @@ def cmd_gaps(args) -> int:
         print(json.dumps(g, indent=2))
         return 0
     print(f"{g['app']} — gaps, ranked by how much resolving each improves the picture")
+    print("[n] orders the list: a fixed number for the kind of gap, 1 more on a privileged-looking path. Not a risk score.")
     print()
+    if not g["gaps"]:
+        print("no gap was found in this capture")
     for i, gap in enumerate(g["gaps"], 1):
         print(f"#{i}  [{gap['leverage']:>2}]  {gap['entity']}")
+        print(f"      known:   {'; '.join(gap['we_know'])}"
+              + (f"  ({', '.join(f'ev_{i}' for i in gap['evidence'])})" if gap["evidence"] else ""))
         print(f"      unknown: {gap['unknown']}")
+        print(f"      why:     {' · '.join(gap['why'])}")
         print(f"      next:    {gap['next']}")
     print()
     print("absence = a gap in observation, never a statement about the target")
@@ -440,7 +484,7 @@ def cmd_changes(args) -> int:
         print(json.dumps(d, indent=2))
         return 0
     print(f"{d['app']} — what changed  (+{d['totals']['appeared']} appeared, "
-          f"-{d['totals']['gone']} gone)")
+          f"~{d['totals']['changed']} changed, -{d['totals']['gone']} gone)")
     print()
     if not d["areas"]:
         print("No drift between these two models.")
@@ -451,9 +495,14 @@ def cmd_changes(args) -> int:
             ev = ", ".join(f"ev_{i}" for i in x.get("evidence", []))
             print(f"   + {x['kind']:<11} {x['label']}")
             print(f"       {x['why']}" + (f"  [{ev}]" if ev else ""))
+        for x in a["changed"]:
+            ev = ", ".join(f"ev_{i}" for i in x.get("evidence", []))
+            print(f"   ~ {x['kind']:<11} {x['label']}")
+            print(f"       {x['why']}" + (f"  [{ev}]" if ev else ""))
         for x in a["gone"]:
+            ev = ", ".join(f"ev_{i}" for i in x.get("evidence", []))
             print(f"   - {x['kind']:<11} {x['label']}")
-            print(f"       {x['why']}")
+            print(f"       {x['why']}" + (f"  [older build {ev}]" if ev else ""))
         print()
     print(d["note"])
     print(SOURCE)

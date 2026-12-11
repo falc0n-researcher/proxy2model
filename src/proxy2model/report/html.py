@@ -24,6 +24,7 @@ import time
 
 from .. import __version__
 from ..atomic import atomic_write
+from ..core import ask
 from ..core.context import context_package
 from ..core.methodology import METHODOLOGY_PROMPT, investigation_plan
 from ..core.model import PRIV_RE, TELEMETRY_RE, Model, to_dict
@@ -213,6 +214,7 @@ def build_payload(m: Model, osint: dict | None = None, lens: str = "attention",
         endpoints.append({
             "id": n["id"], "label": n["label"], "method": a.get("method") or "*",
             "host": a.get("host"), "path": a.get("path"), "state": a.get("api_state"),
+            **({"path_named": True} if a.get("path_named") else {}),
             "statuses": a.get("statuses") or [], "status_by_role": a.get("status_by_role") or {},
             "credentials": a.get("credentials") or [], "roles": n["roles"],
             "anon": bool(a.get("anonymous_requests") and a.get("credentials")),
@@ -287,7 +289,7 @@ def build_payload(m: Model, osint: dict | None = None, lens: str = "attention",
         "hosts": hosts, "routes": routes, "scripts": scripts, "endpoints": endpoints,
         "operations": operations, "third_parties": third_parties, "auth": auth,
         "cookies": cookies, "secrets": data["secrets"], "unknowns": unknowns,
-        "graph": graph,
+        "graph": graph, "ask": ask.tables(),
         "stack": m.stack,
         "context": context_package(m, lens=lens, osint=osint),
         "methodology": {"prompt": METHODOLOGY_PROMPT, "scaffold": investigation_plan(m)},
@@ -313,7 +315,7 @@ def _seen(conn, endpoints: list) -> dict:
 def write_html_report(m: Model, path: str, osint: dict | None = None,
                       lens: str = "attention", db_path: str | None = None,
                       screenshot: tuple[str, bytes] | None = None,
-                      changes: dict | None = None) -> None:
+                      changes: dict | None = None, batch=None) -> None:
     payload = build_payload(m, osint=osint, lens=lens, lazy_evidence=True)
     if changes:
         payload["changes"] = changes
@@ -336,7 +338,7 @@ def write_html_report(m: Model, path: str, osint: dict | None = None,
             .replace("__MAPCSS__", MAP_CSS).replace("__TYPECSS__", TYPE_CSS).replace("__FONTCSS__", font_css()).replace("__MAPJS__", MAP_JS))
     head, _, tail = html.partition("__DATA__")
     # stream the data in pieces: a large capture never exists as one more full-size string
-    with atomic_write(path) as f:
+    with atomic_write(path, batch=batch) as f:
         f.write(head)
         marker = json.dumps(_EVIDENCE)
         for piece in json.JSONEncoder(ensure_ascii=False).iterencode(payload):
@@ -780,7 +782,12 @@ const ARROW='<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke=
 function arow(e){return `<div class="arow" data-ep="${esc(e.id)}">${methodm(e.method)}<span class="p mono">${esc(e.path)}</span><span class="ev">${(e.evidence||[]).slice(0,2).map(EVD).join(", ")}</span>${ARROW}</div>`;}
 function alist(title,note,rows){return {title,html:`<div class="answer">${note?`<p class="note">${note}</p>`:""}${rows.length?rows.join(""):'<div class="empty">Nothing in this model matches.</div>'}</div>`};}
 function ans_endpoints(){const r=[...EP].sort((a,b)=>a.path.localeCompare(b.path));return alist("Endpoints",`The model holds <b>${r.length}</b> API endpoint${r.length===1?"":"s"}. Click any to see its parameters and the request that produced it.`,r.map(arow));}
-function ans_incode(){const r=EP.filter(e=>e.state==="STATIC_ONLY").sort((a,b)=>a.path.localeCompare(b.path));return alist("Referenced in code, never called",r.length?`These URLs appear in the client code but no request to them was captured, unwalked paths worth trying.`:`Every endpoint referenced in the code was also seen in traffic.`,r.map(arow));}
+function ans_incode(){const r=EP.filter(e=>e.state==="STATIC_ONLY").sort((a,b)=>a.path.localeCompare(b.path));return alist("Referenced in code, never called",(r.length?`These URLs appear in the client code but no request to them was captured, unwalked paths worth trying.`:`Every endpoint referenced in the code was also seen in traffic.`)+codeLimits(),r.map(arow));}
+/* what keeps "named in code" from being the whole list */
+function codeLimits(){
+  const n=t=>(D.unknowns||[]).filter(u=>u.type===t).length,a=n("SCRIPT_NOT_READ"),b=n("SCRIPT_PARTIALLY_SCANNED"),c=n("REFERENCE_AMBIGUOUS");
+  return (a?` <b>${a} script${a===1?" was":"s were"} not read</b>, so a path only they name is missing here.`:"")+(b?` ${b} script${b===1?" was":"s were"} only read in part.`:"")+(c?` ${c} path${c===1?"":"s"} in code fit more than one endpoint, so none is cited.`:"");
+}
 function ans_errors(){const r=EP.filter(e=>e.statuses.length&&e.statuses.every(s=>s>=400)).sort((a,b)=>a.path.localeCompare(b.path));return alist("Only ever returned errors",r.length?`Every response captured for these was 4xx/5xx, their behaviour with valid input and auth is unseen.`:`No endpoint returned only errors.`,r.map(arow));}
 function ans_priv(){const r=EP.filter(e=>e.privileged).sort((a,b)=>a.path.localeCompare(b.path));return alist("Privileged-looking paths",r.length?`Paths that match an admin/internal pattern.`:`No privileged-looking paths in this capture.`,r.map(arow));}
 function ans_thirdparty(){const r=(D.third_parties||[]);return {title:"Third parties",html:`<div class="answer"><p class="note">${r.length} host${r.length===1?"":"s"} outside the app's own domain, code you don't control running in your users' context.</p>${r.map(t=>`<div class="arow"><span class="p mono">${esc(t.label)}</span><span class="ev">${t.requests} req</span></div>`).join("")||'<div class="empty">None.</div>'}</div>`};}
@@ -790,26 +797,54 @@ function ans_auth(){const a=D.auth||[],k=D.cookies||[];return {title:"Authentica
   ${!a.length&&!k.length?'<div class="empty">No credentials or cookies observed.</div>':""}</div>`};}
 function ans_unknowns(){return {title:"Open questions",html:`<div class="answer"><p class="note">What the capture could not answer.</p>${(D.unknowns||[]).map(u=>`<div class="arow"><span class="p">${esc(openTitle(u.type))}, <span class="mono" style="color:var(--muted)">${esc(u.entity)}</span></span></div>`).join("")||'<div class="empty">Nothing left open.</div>'}</div>`};}
 function ans_endpoint(path){
-  const q=path.toLowerCase();const hits=EP.filter(e=>e.path.toLowerCase().includes(q)).sort((a,b)=>a.path.length-b.path.length);
+  const q=path.toLowerCase();let hits=EP.filter(e=>e.path.toLowerCase().includes(q)).sort((a,b)=>a.path.length-b.path.length);
+  if(!hits.length){   /* a real path, /api/orders/101, is its template, /api/orders/{id} */
+    const segs=q.split("/"),lit=s=>s.replace(/[.*+?^$()|[\]\\]/g,"\\$&");
+    hits=EP.filter(e=>{const h=e.path.toLowerCase().split("?")[0].split("/");return h.length===segs.length&&h.every((x,i)=>x===segs[i]||(x.includes("{")&&segs[i]&&new RegExp("^"+x.split(/\{[^{}]*\}/).map(lit).join(".+")+"$").test(segs[i])));});}
   if(!hits.length)return {title:"No such endpoint",html:`<div class="answer"><p class="note">Nothing in the model matches <span class="mono">${esc(path)}</span>. The model can only answer for endpoints it actually holds, that's the point.</p></div>`};
   return {title:"Endpoint",html:`<div class="answer">${hits.slice(0,6).map(e=>{
     const bits=[];if(e.statuses.length)bits.push("status "+e.statuses.join("/"));if(e.params.length)bits.push(e.params.length+" params");if(e.referenced_by.length)bits.push("referenced by "+e.referenced_by.join(", "));if(e.called_from.length)bits.push("called from "+e.called_from.join(", "));
     return `<div class="arow" data-ep="${esc(e.id)}">${methodm(e.method)}<span class="p mono">${esc(e.path)}</span>${ARROW}</div><p class="note" style="margin:-2px 0 12px 6px">${esc(bits.join(" · ")||"seen in traffic")}</p>`;}).join("")}</div>`};
 }
 function ans_shape(){const c2=D.counts;return {title:D.app,html:`<div class="answer"><p class="note"><b>${esc(D.app)}</b>, ${c2.hosts} host${c2.hosts===1?"":"s"}, ${c2.routes} route${c2.routes===1?"":"s"}, <b>${c2.endpoints} endpoints</b>, ${c2.parameters} parameters, ${c2.third_parties} third part${c2.third_parties===1?"y":"ies"}, ${c2.unknowns} open question${c2.unknowns===1?"":"s"}. Ask about any of them, or open the Map.</p></div>`};}
+/* the same rules as core/ask.py: every word must be known, or the question is not answered */
+function askRead(text){
+  const A=D.ask,paths=(text.match(/https?:\/\/[^\s"'`,]+|(?<![^\s"'`(])\/[^\s"'`,]*/g)||[]).map(p=>p.replace(/[?.!;:)]+$/,"")||"/");
+  const rest=text.replace(/https?:\/\/[^\s"'`,]+|(?<![^\s"'`(])\/[^\s"'`,]*/g," ");
+  const raw=(rest.match(/[\p{L}\p{N}][\p{L}\p{N}_'\u2019-]*/gu)||[]).map(w=>w.replace(/['\u2019]s$/,"")),method=raw.find(w=>A.methods.includes(w));
+  const words=raw.filter(w=>!A.methods.includes(w)||!paths.length).map(w=>w.toLowerCase().replace(/_/g,"-"));
+  for(const [p,t] of Object.entries(A.phrases))if(words.join(" ").includes(p))return {topic:t,topics:[t],paths,unread:[]};
+  const topics=[...new Set(words.filter(w=>Object.hasOwn(A.topics,w)).map(w=>A.topics[w]))];
+  let about=topics.filter(t=>!A.nouns.includes(t));if(!about.length)about=topics.slice(0,1);
+  const turned=paths.length||(about.length===1&&about[0]==="reconcile")?A.negations:[];
+  const unread=[...new Set(words)].filter(w=>!Object.hasOwn(A.topics,w)&&!A.filler.includes(w)&&!turned.includes(w));
+  if(method&&!paths.length&&!unread.includes(method.toLowerCase()))unread.push(method.toLowerCase());
+  return {topic:!unread.length&&about.length===1?about[0]:null,topics:about,paths,unread};
+}
+function ans_secrets(){const r=D.secrets||[];return alist("Masked values",`<b>${r.length}</b> distinct value${r.length===1?"":"s"} masked as the capture was read. Only a keyed fingerprint is kept.`,r.slice(0,60).map(s=>`<div class="arow"><span class="p mono">${esc(s.kind)}</span><span class="ev">${s.length} chars · ×${s.count} · ${(s.evidence||[]).slice(0,2).map(EVD).join(", ")}</span></div>`));}
+function ans_routes(){const r=D.routes||[];return alist("Pages",`<b>${r.length}</b> page${r.length===1?"":"s"} in this capture.`,r.map(x=>`<div class="arow"><span class="p mono">${esc(x.label)}</span><span class="ev">${(x.evidence||[]).slice(0,2).map(EVD).join(", ")}</span></div>`));}
+function ans_unsupported(r){
+  const why=r.unread.length?`It does not understand ${r.unread.slice(0,6).map(w=>`<b>${esc(w)}</b>`).join(", ")}, so nothing was guessed.`:r.topics.length>1?`It asks for several things at once (${r.topics.map(esc).join(", ")}). Ask for one at a time.`:"It names nothing this model keeps.";
+  return {title:"Not a question this can answer",html:`<div class="answer"><p class="note">${why} Try one of the questions below the box, or a BQL query.</p></div>`};
+}
 function askEngine(q){
-  q=(q||"").toLowerCase().trim();
+  q=(q||"").trim();
   if(!q)return ans_shape();
-  const p=q.match(/\/[a-z0-9_\-{}\/.]+/i);if(p)return ans_endpoint(p[0]);
-  if(/(in ?code|referenced|static).*(never|not|un).*(call|walk|use)|never called|unwalked|only in code/.test(q))return ans_incode();
-  if(/error|fail|4\d\d|5\d\d|broken/.test(q))return ans_errors();
-  if(/admin|privileg|internal|manage/.test(q))return ans_priv();
-  if(/third|vendor|external|supply|dependen/.test(q))return ans_thirdparty();
-  if(/auth|login|cookie|session|credential|token|sign ?in/.test(q))return ans_auth();
-  if(/unknown|open question|couldn'?t|can'?t see|don'?t know|what.*miss|gap/.test(q))return ans_unknowns();
-  if(/param|field|input|argument/.test(q)){const r=EP.filter(e=>e.params.length).sort((a,b)=>b.params.length-a.params.length);return alist("Endpoints with parameters",`Parameter <b>names</b> only, values were masked at capture.`,r.map(e=>`<div class="arow" data-ep="${esc(e.id)}">${methodm(e.method)}<span class="p mono">${esc(e.path)}</span><span class="ev">${e.params.length}</span>${ARROW}</div>`));}
-  if(/endpoint|api|route|url|path|list|what.*(exist|there)|surface/.test(q))return ans_endpoints();
-  return ans_shape();
+  const r=askRead(q);
+  if(r.paths.length)return !r.unread.length&&r.paths.length===1?ans_endpoint(r.paths[0].replace(/^https?:\/\/[^\/]+/,"")||"/"):ans_unsupported(r);
+  const t=r.topic;
+  if(t==="reconcile")return ans_incode();
+  if(t==="errors")return ans_errors();
+  if(t==="privileged")return ans_priv();
+  if(t==="third-parties")return ans_thirdparty();
+  if(t==="auth-surface")return ans_auth();
+  if(t==="secrets")return ans_secrets();
+  if(t==="list-routes")return ans_routes();
+  if(t==="unknowns")return ans_unknowns();
+  if(t==="parameters"){const r=EP.filter(e=>e.params.length).sort((a,b)=>b.params.length-a.params.length);return alist("Endpoints with parameters",`Parameter <b>names</b> only, values were masked at capture.`,r.map(e=>`<div class="arow" data-ep="${esc(e.id)}">${methodm(e.method)}<span class="p mono">${esc(e.path)}</span><span class="ev">${e.params.length}</span>${ARROW}</div>`));}
+  if(t==="list-apis")return ans_endpoints();
+  if(t==="shape")return ans_shape();
+  return ans_unsupported(r);
 }
 __QRYJS__
 
@@ -864,8 +899,11 @@ const OPEN_TITLE={
   API_PURPOSE_UNKNOWN:"Referenced in code but never called",
   AUTHORIZATION_UNKNOWN:"Access control not verified",
   ENDPOINT_ONLY_ERRORED:"Only ever returned errors",
-  SCRIPT_PARTIALLY_SCANNED:"Script too large to read in full",
-  CAPTURE_ITEMS_SKIPPED:"Some requests could not be parsed",
+  SCRIPT_PARTIALLY_SCANNED:"Script read only in part",
+  SCRIPT_NOT_READ:"Script text is not in the capture",
+  REFERENCE_AMBIGUOUS:"Code names a path that fits several endpoints",
+  BODIES_NOT_READ:"Some bodies are not in the capture",
+  CAPTURE_ITEMS_SKIPPED:"Some requests are not in the model",
 };
 function openTitle(t){return OPEN_TITLE[t]||humanize(t);}
 __PGJS__

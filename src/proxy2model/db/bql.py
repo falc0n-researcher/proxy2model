@@ -706,5 +706,21 @@ def render_text(res: Result, width: int = 44) -> str:
     return "\n".join(lines)
 
 
+_KIND_FIELD = re.compile(r"\b(node|edge)\.type(?:\.(?:eq|in))?:(\"[^\"]*\"|'[^']*'|[^\s()]+)")
+
+
+def explain_empty(conn: sqlite3.Connection, text: str) -> list[str]:
+    """Lines for a query that ran and matched nothing: a kind this graph never holds, then what was searched."""
+    lines = []
+    for what, value in _KIND_FIELD.findall(text):
+        have = [r[0] for r in conn.execute(f"SELECT DISTINCT type FROM {what}s ORDER BY type")]
+        if _unquote(value).lower() not in {h.lower() for h in have}:
+            lines.append(f"no {what} of type {_unquote(value)!r} in this graph; it has {', '.join(have)}")
+    n = conn.execute("SELECT count(*) FROM exchanges").fetchone()[0]
+    lines.append(f"the query is valid; nothing in the {n} captured request(s) matched. That is a gap in observation, "
+                 "never a statement about the target")
+    return lines
+
+
 def render_json(res: Result) -> str:
     return json.dumps(res.to_dict(), indent=2, default=str)

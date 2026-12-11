@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import signal
 import sys
 
 from .. import __version__
@@ -12,13 +13,13 @@ from ..db import bql
 from . import ui
 from .history import cmd_builds, cmd_diff, cmd_watch
 from .common import (
-    _name,
+    _name, _at_least,
 )
 from .build import (
     cmd_build, cmd_crawl,
 )
 from .analyze import (
-    cmd_q, cmd_query, cmd_crossrole, cmd_osint, cmd_graph, cmd_methodology, cmd_gaps, cmd_changes, cmd_falsify, cmd_openapi, cmd_animate,
+    cmd_q, cmd_query, cmd_crossrole, cmd_osint, cmd_graph, cmd_methodology, cmd_gaps, cmd_changes, cmd_falsify, cmd_openapi, cmd_animate, cmd_export_v1,
 )
 from .mcp import cmd_mcp
 from .browse import cmd_browse
@@ -33,7 +34,7 @@ COMMANDS = [
     ("diff", "what changed between two builds"),
     ("openapi", "print the observed API as OpenAPI 3.0"),
 ]
-MORE = ["cross-role", "builds", "watch", "q", "graph", "gaps", "changes", "mcp",
+MORE = ["export-v1", "cross-role", "builds", "watch", "q", "graph", "gaps", "changes", "mcp",
         "methodology", "falsify", "osint", "animate"]
 
 
@@ -49,7 +50,41 @@ def overview() -> str:
     return "\n".join(out)
 
 
+class _Stopped(KeyboardInterrupt):
+    """SIGTERM, raised where the process is, so half-written files are removed as for Ctrl-C."""
+
+
+def _on_term(signum, frame):
+    raise _Stopped()
+
+
 def main(argv=None) -> int:
+    try:
+        old = signal.signal(signal.SIGTERM, _on_term)
+    except ValueError:                       # not the main thread: leave signals alone
+        old = None
+    try:
+        with ui.printed_safely():
+            code = _main(argv)
+        sys.stdout.flush()                   # a closed pipe shows up here, not at interpreter exit
+        return code
+    except KeyboardInterrupt as e:
+        print("\nstopped; files from earlier builds are as they were", file=sys.stderr)
+        return 143 if isinstance(e, _Stopped) else 130
+    except BrokenPipeError:
+        # the reader went away (`| head`): stop quietly, as other tools do, and keep Python from complaining at exit
+        try:
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(devnull, sys.stdout.fileno())
+        except (OSError, ValueError, AttributeError):
+            pass
+        return 141
+    finally:
+        if old is not None:
+            signal.signal(signal.SIGTERM, old)
+
+
+def _main(argv=None) -> int:
     p = argparse.ArgumentParser(
         prog="proxy2model",
         description="Turn captured proxy traffic (Burp, Caido, HAR, Logger++) into an evidence-backed web-app model.",
@@ -79,7 +114,7 @@ def main(argv=None) -> int:
                         "default: the registrable domain of the busiest host")
     b.add_argument("--lens", choices=LENSES, default="attention",
                    help="ordering/filter for context.json")
-    b.add_argument("--cap", type=int, default=40, metavar="N",
+    b.add_argument("--cap", type=_at_least(1, "--cap"), default=40, metavar="N",
                    help="max items per section in context.json (default: 40)")
     b.add_argument("--out", default="proxy2model-out",
                    help="output directory (default: proxy2model-out)")
@@ -175,7 +210,7 @@ def main(argv=None) -> int:
     cw.add_argument("--save-xml", metavar="PATH",
                     help="also write the crawl as a Burp 'Save items' XML (contains raw values)")
     cw.add_argument("--lens", choices=LENSES, default="attention", help="ordering/filter for context.json")
-    cw.add_argument("--cap", type=int, default=40, metavar="N", help="max items per section in context.json")
+    cw.add_argument("--cap", type=_at_least(1, "--cap"), default=40, metavar="N", help="max items per section in context.json")
     cw.add_argument("--out", default="proxy2model-out", help="output directory (default: proxy2model-out)")
     cw.add_argument("--animate", action="store_true", help="play the build animation in the terminal")
     cw.add_argument("--no-type", action="store_true", help="animation: skip the typing effect")
@@ -294,7 +329,7 @@ def main(argv=None) -> int:
     bw.add_argument("--interval", type=float, default=5.0, metavar="SEC",
                     help="rebuild at most this often while new traffic arrives (default: 5)")
     bw.add_argument("--lens", choices=LENSES, default="attention", help="ordering/filter for context.json")
-    bw.add_argument("--cap", type=int, default=40, metavar="N", help="max items per section in context.json")
+    bw.add_argument("--cap", type=_at_least(1, "--cap"), default=40, metavar="N", help="max items per section in context.json")
     bw.add_argument("--label", metavar="TEXT", help="name for this session's build in the history (default: browse)")
     bw.add_argument("--out", default="proxy2model-out", help="output directory (default: proxy2model-out)")
     bw.set_defaults(func=cmd_browse)
@@ -312,6 +347,12 @@ def main(argv=None) -> int:
                     help="also include endpoints the client code references but the capture never reached")
     oa.add_argument("--out", default="proxy2model-out", help="output directory used at build time")
     oa.set_defaults(func=cmd_openapi)
+
+    ev1 = sub.add_parser("export-v1", help="write the model in the v1 schema (schema/model-v1.schema.json), a stable format for other tools")
+    ev1.add_argument("webapp", type=_name("webapp"), help="model name used at build time")
+    ev1.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+    ev1.add_argument("--out", default="proxy2model-out", help="output directory used at build time")
+    ev1.set_defaults(func=cmd_export_v1)
 
     ch = sub.add_parser("changes", help="diff this model against an older one, "
                                         "grouped by feature area (drift, never findings)")
@@ -388,7 +429,7 @@ def main(argv=None) -> int:
 
     argv = list(sys.argv[1:] if argv is None else argv)
     known = {"build", "crawl", "query", "q", "cross-role", "osint", "graph", "methodology",
-             "gaps", "openapi", "browse", "mcp", "changes", "diff", "builds", "watch", "falsify", "animate", "-h", "--help", "--version"}
+             "gaps", "openapi", "export-v1", "browse", "mcp", "changes", "diff", "builds", "watch", "falsify", "animate", "-h", "--help", "--version"}
     # bare `proxy2model file.xml ...` → treat as build, but only when the first
     # word is a real file; a typo'd subcommand gets a clear error instead
     if argv and argv[0] not in known and not argv[0].startswith("-"):

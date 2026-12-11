@@ -38,7 +38,7 @@ Changelog = "https://github.com/falc0n-researcher/proxy2model/blob/main/CHANGELO
 proxy2model = "proxy2model.cli:main"
 
 [project.optional-dependencies]
-dev = ["pytest>=7"]
+dev = ["pytest>=7", "jsonschema>=4.18"]
 
 [tool.setuptools.dynamic]
 version = { attr = "proxy2model.__version__" }
@@ -47,4 +47,4 @@ version = { attr = "proxy2model.__version__" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-proxy2model = ["py.typed", "data/*.dat", "data/fonts/*.woff2", "data/fonts/*.md", "data/*.js"]
+proxy2model = ["py.typed", "data/*.dat", "data/*.json", "data/fonts/*.woff2", "data/fonts/*.md", "data/*.js"]

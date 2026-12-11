@@ -84,7 +84,7 @@ Every build is kept. Capture the app again next week, or as another role, and as
 
 ```
 $ proxy2model diff juiceshop demo-anon demo-user
-  1 new workflow(s) · 24 new · 42 changed · 3 gone
+  1 new workflow(s) · 18 new · 42 changed · 9 gone
   ▸ route /profile  (79 things: 2 routes, 29 endpoints, 45 parameters, 2 auths, 1 role)
       /profile → /rest/user/change-password → DELETE /api/Addresss/{id} → ...
 ```
@@ -127,6 +127,7 @@ proxy2model mcp --out "$PWD/proxy2model-out"   # or let an AI agent ask (see Usi
 proxy2model-out/shop/
 ├── report.html     interactive report: overview, what to check, endpoints, map, every request, query console
 ├── model.json      the model, and the request behind every claim
+├── model.v1.json   the same in the stable v1 schema, for other tools
 ├── openapi.json    the observed API, OpenAPI 3.0
 ├── context.json    what to hand an AI instead of raw traffic
 ├── graph.db        SQLite graph, queried with `proxy2model q`
@@ -147,7 +148,9 @@ proxy2model-out/shop/
 
 A plain build is offline. `crawl`, `browse --active` and `osint` send requests of their own: use
 them only on systems you are authorized to test. CI plants fake secrets in the samples and fails if
-one reaches any output.
+one reaches any output. Masked is not anonymous: hostnames, paths and names stay. Read
+[what to check before sharing](https://github.com/falc0n-researcher/proxy2model/blob/main/docs/model.md#-12-what-stays-on-disk-and-what-to-check-before-sharing)
+before you hand an output to anyone.
 
 ---
 

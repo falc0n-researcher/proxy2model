@@ -178,10 +178,19 @@ def diff_models(old: Model, new: Model, old_meta: dict | None = None, new_meta: 
             changed.append({"kind": nn[nid].type, "id": nid, "label": nn[nid].label, "changes": ch,
                             "evidence": sorted(nn[nid].evidence)[:3]})
     for g, h in sorted(closed.items()):
+        # the code that names it and the requests that walked it are cited apart
+        code = sorted({i for e in new.edges if e.dst == h and e.type == "REFERENCES" for i in e.evidence})
+        traffic = sorted(set(nn[h].evidence) - set(code))
+        before = [] if code else sorted(on[g].evidence)       # the code that named it is only in the older build
         changed.append({"kind": "endpoint", "id": h, "label": nn[h].label,
                         "changes": [{"field": "state", "from": "STATIC_ONLY", "to": nn[h].attrs.get("api_state"),
-                                     "summary": f"named in code before, now walked in traffic ({on[g].label} → {nn[h].label})"}],
-                        "evidence": sorted(nn[h].evidence)[:3]})
+                                     "summary": f"named in code before, now walked in traffic ({on[g].label} → {nn[h].label})"
+                                                + (f"; code {', '.join(f'ev_{i}' for i in code[:3])}" if code else "")
+                                                + (f"; code {', '.join(f'ev_{i}' for i in before[:3])} in the older build"
+                                                   if before else "")
+                                                + (f"; traffic {', '.join(f'ev_{i}' for i in traffic[:3])}" if traffic else "")}],
+                        "evidence": sorted(nn[h].evidence)[:3], "code_evidence": code[:3], "traffic_evidence": traffic[:3],
+                        "older_code_evidence": before[:3]})
 
     # the technology stack, compared by (category, name)
     so, sn = _stack_index(old), _stack_index(new)
@@ -249,8 +258,9 @@ def diff_models(old: Model, new: Model, old_meta: dict | None = None, new_meta: 
                         "state": e.state, "evidence": sorted(e.evidence)[:3]})
         return out
 
-    new_edges = loose_edges(added_e, new, in_wf_new)
-    gone_edges = loose_edges(removed_e, old, in_wf_gone)
+    # what hangs off a closed gap (its host, its credentials, the code reference that moved) is part of that change
+    new_edges = loose_edges(added_e, new, in_wf_new | set(closed.values()))
+    gone_edges = loose_edges(removed_e, old, in_wf_gone | set(closed))
     summary = {"new": len(new_single) + len(stack_new) + len(new_edges),
                "changed": len(changed),
                "gone": len(gone_single) + len(stack_gone) + len(gone_edges),
@@ -269,6 +279,7 @@ def diff_models(old: Model, new: Model, old_meta: dict | None = None, new_meta: 
         "gone": {"nodes": sorted((single(old, i, "gone") for i in gone_single), key=lambda d: (_ORDER.get(d["kind"], 99), d["label"])),
                  "stack": stack_gone, "edges": gone_edges},
         "note": "Drift between two builds. Each line is a change in the attack surface to understand, never a finding. "
+                "Something gone was not in the newer capture, which does not show the app removed it. "
                 "Evidence ids are from the newer build for new and changed things, the older build for gone ones.",
     }
 
@@ -282,6 +293,11 @@ def format_text(d: dict) -> str:
     f, t, s = d.get("from") or {}, d.get("to") or {}, d["summary"]
     tag = lambda m: (f"build {m.get('id')}" + (f" ({m['built_at'][:10]})" if m.get("built_at") else "")) if m else "?"   # noqa: E731
     out = [f"{d['app']}: {tag(f)} → {tag(t)}"]
+    if f.get("version") and t.get("version") and f["version"] != t["version"]:
+        # an upgrade changes how a capture is read: that drift is the tool's, not the app's
+        out.append(f"  note: build {f.get('id')} was made by proxy2model {f['version']} and build {t.get('id')} by "
+                   f"{t['version']}; part of this drift may come from the tool. Rebuild both captures with one "
+                   "version to compare only the app.")
     if d["same"]:
         out.append("No drift between these two builds.")
         return "\n".join(out)
@@ -317,14 +333,15 @@ def format_text(d: dict) -> str:
             out.append(f"  + {x['from']} {x['edge']} {x['to']}{_ev(x['evidence'])}")
     g = d["gone"]
     if g["nodes"] or g["stack"] or g["edges"] or wf_gone:
-        out += ["", "GONE (evidence is from the older build)"]
+        out += ["", "GONE (not in the newer capture, which does not show the app removed it; "
+                "evidence is from the older build)"]
         for w in wf_gone:
-            out.append(f"  - {w['title']}  ({len(w['nodes'])} things: {w['summary']})")
+            out.append(f"  - {w['title']}  ({len(w['nodes'])} things: {w['summary']}){_ev(w['evidence'])}")
         for x in g["nodes"]:
             seen = f"  last seen {x['last_seen'][:10]}" if x.get("last_seen") else ""
-            out.append(f"  - {x['label']}  [{x['kind']}]{seen}")
+            out.append(f"  - {x['label']}  [{x['kind']}]{seen}{_ev(x['evidence'])}")
         for x in g["stack"]:
             out.append(f"  - {x['label']}  [{x['category']}]")
         for x in g["edges"]:
-            out.append(f"  - {x['from']} {x['edge']} {x['to']}")
+            out.append(f"  - {x['from']} {x['edge']} {x['to']}{_ev(x['evidence'])}")
     return "\n".join(out)

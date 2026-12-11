@@ -15,6 +15,17 @@ cat proxy2model-out/shop/context.json
 The agent gets the same cited answers as the CLI: `list_models`, `query`, `bql`, `cross_role`, `builds`,
 `diff`, `gaps`, `openapi`. It is read-only and only sees the folder you give it.
 
+Five more tools answer in JSON over the [v1 model](https://github.com/falc0n-researcher/proxy2model/tree/main/schema).
+Inputs are typed and checked, lists are capped, bodies are cut at 4,000 characters:
+
+| Tool | Answers |
+| --- | --- |
+| `list_endpoints(app, filter, limit)` | endpoints by `state`, `method`, `host`, `path_contains`, `role`, `cross_role_only` |
+| `endpoint_detail(app, id)` | one endpoint: params with masked examples, status by role, every evidence reference |
+| `unreached_surface(app)` | what the app's code names that the capture never reached, and the script that names it |
+| `auth_matrix(app, flagged_only)` | endpoint × role: the status families each role got, `null` where it never tried |
+| `evidence(app, ref)` | the masked request and response behind a `request_digest` |
+
 ```bash
 claude mcp add proxy2model -- proxy2model mcp --out /absolute/path/to/proxy2model-out
 ```
@@ -29,12 +40,14 @@ Other clients take the same command in their config:
 
 ### `//` What is in it
 
+- limitations: what the whole capture could not show (scripts not read, bodies missing, records it could not use, no roles), kept at any `--cap`
+- shape: counts, with `endpoints_observed` apart from `endpoints_code_only` (named in code, never requested)
 - endpoints: state (`STATIC_ONLY`, `RUNTIME_ONLY`, `BOTH`), statuses, parameter names, roles, credential kinds, callers
-- routes, scripts, third parties
+- routes, scripts, third parties, GraphQL operations
 - trust: auth schemes, cookies and their flags
 - secrets: kind, length and entropy only, never the value
-- unknowns: each gap with what is known and the next step
-- coverage and evidence: every `ev_N` cited, resolved to method, host, path, status and role
+- unknowns: each gap with what is known and the next step; those about the whole capture are never cut
+- coverage and evidence: every `ev_N` cited, resolved to method, host, path, status, role and its file's `record` number; unusable records by file and number, never content
 
 ---
 

@@ -15,7 +15,7 @@ import threading
 import time
 from xml.etree.ElementTree import Element
 
-from .parse import Exchange, _scrubber, parse_elements
+from .parse import Exchange, _scrubber, add_stats, parse_elements
 
 
 class Live:
@@ -43,9 +43,7 @@ class Live:
             for ex in parsed:
                 ex.item = self.saved + len(self.pending)
                 self.pending.append(ex)
-            self.stats["items"] += len(items)
-            self.stats["parsed"] += len(parsed)
-            self.stats["skipped"] += skipped
+            add_stats(self.stats, stats)
             self.received += len(parsed)
         return len(parsed), skipped
 

@@ -1,6 +1,6 @@
 {
   "tool": "proxy2model",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "schema": 1,
   "app": "shop",
   "scope": [
@@ -25,7 +25,7 @@
       "BOTH": 7,
       "RUNTIME_ONLY": 4
     },
-    "secrets": 16
+    "secrets": 17
   },
   "stats": {
     "items": 22,
@@ -2085,7 +2085,7 @@
   "secrets": [
     {
       "kind": "authorization",
-      "hmac_12": "47491211f20b",
+      "hmac_12": "108ab7b70784",
       "length": 84,
       "entropy": 4.8,
       "count": 5,
@@ -2099,7 +2099,7 @@
     },
     {
       "kind": "cookie",
-      "hmac_12": "02bd5d2ce28b",
+      "hmac_12": "1e000857c1c1",
       "length": 44,
       "entropy": 4.88,
       "count": 5,
@@ -2113,7 +2113,7 @@
     },
     {
       "kind": "email",
-      "hmac_12": "8ff92d940a07",
+      "hmac_12": "5b4928415b80",
       "length": 22,
       "entropy": 3.79,
       "count": 1,
@@ -2122,18 +2122,28 @@
       ]
     },
     {
-      "kind": "email",
-      "hmac_12": "726ece83fdcc",
+      "kind": "$.email",
+      "hmac_12": "f21878528637",
       "length": 15,
       "entropy": 3.46,
-      "count": 2,
+      "count": 1,
+      "evidence": [
+        4
+      ]
+    },
+    {
+      "kind": "email",
+      "hmac_12": "f21878528637",
+      "length": 15,
+      "entropy": 3.46,
+      "count": 1,
       "evidence": [
         4
       ]
     },
     {
       "kind": "authorization",
-      "hmac_12": "e9d866fab183",
+      "hmac_12": "ee6c965cad06",
       "length": 68,
       "entropy": 5.08,
       "count": 10,
@@ -2152,7 +2162,7 @@
     },
     {
       "kind": "cookie",
-      "hmac_12": "554ea1e72463",
+      "hmac_12": "5f1403be9e10",
       "length": 43,
       "entropy": 4.65,
       "count": 10,
@@ -2171,7 +2181,7 @@
     },
     {
       "kind": "set-cookie",
-      "hmac_12": "72575ea89aec",
+      "hmac_12": "919b44923e61",
       "length": 72,
       "entropy": 4.82,
       "count": 1,
@@ -2181,7 +2191,7 @@
     },
     {
       "kind": "set-cookie",
-      "hmac_12": "1b55b842c4cd",
+      "hmac_12": "df50fe91636d",
       "length": 17,
       "entropy": 3.57,
       "count": 1,
@@ -2191,7 +2201,7 @@
     },
     {
       "kind": "set-cookie",
-      "hmac_12": "925f5bfddd9b",
+      "hmac_12": "ecd3f1393a50",
       "length": 58,
       "entropy": 4.78,
       "count": 1,
@@ -2201,7 +2211,7 @@
     },
     {
       "kind": "password",
-      "hmac_12": "0a2877531917",
+      "hmac_12": "c2087cef74c3",
       "length": 12,
       "entropy": 3.08,
       "count": 1,
@@ -2211,7 +2221,7 @@
     },
     {
       "kind": "email",
-      "hmac_12": "90ab0929f041",
+      "hmac_12": "3c8701ad8d6c",
       "length": 21,
       "entropy": 3.69,
       "count": 1,
@@ -2221,7 +2231,7 @@
     },
     {
       "kind": "card",
-      "hmac_12": "e47c98c13d98",
+      "hmac_12": "da820ef2946b",
       "length": 19,
       "entropy": 0.91,
       "count": 2,
@@ -2231,7 +2241,7 @@
     },
     {
       "kind": "$.cvv",
-      "hmac_12": "0fe900cfee0e",
+      "hmac_12": "cee6d1ef7735",
       "length": 3,
       "entropy": 1.58,
       "count": 1,
@@ -2241,7 +2251,7 @@
     },
     {
       "kind": "aws_key",
-      "hmac_12": "13e1862f28df",
+      "hmac_12": "d9ad5633f2bd",
       "length": 20,
       "entropy": 3.68,
       "count": 1,
@@ -2251,7 +2261,7 @@
     },
     {
       "kind": "path:email",
-      "hmac_12": "ecfd3e12ad6c",
+      "hmac_12": "14c838aa8eba",
       "length": 17,
       "entropy": 3.34,
       "count": 1,
@@ -2261,7 +2271,7 @@
     },
     {
       "kind": "path:token",
-      "hmac_12": "272dc3d2c986",
+      "hmac_12": "fad1b11f8faf",
       "length": 12,
       "entropy": 3.58,
       "count": 1,
@@ -2281,6 +2291,15 @@
       "status": 200,
       "mime": "HTML",
       "role": "admin",
+      "cookies": [
+        "session",
+        "cart"
+      ],
+      "page": {
+        "title": null,
+        "links": [],
+        "forms": []
+      },
       "request": {
         "line": "GET /admin HTTP/1.1",
         "headers": [
@@ -2326,6 +2345,10 @@
       "status": 200,
       "mime": "JSON",
       "role": "admin",
+      "cookies": [
+        "session",
+        "cart"
+      ],
       "request": {
         "line": "GET /api/me HTTP/1.1",
         "headers": [
@@ -2361,7 +2384,7 @@
             "gunicorn/21.2"
           ]
         ],
-        "body": "{\"id\":99,\"email\":\"[REDACTED:email]\",\"role\":\"admin\"}",
+        "body": "{\"id\":99,\"email\":\"[REDACTED]\",\"role\":\"admin\"}",
         "truncated": false
       }
     },
@@ -2375,6 +2398,10 @@
       "status": 200,
       "mime": "JSON",
       "role": "admin",
+      "cookies": [
+        "session",
+        "cart"
+      ],
       "request": {
         "line": "GET /api/admin/users HTTP/1.1",
         "headers": [
@@ -2424,6 +2451,10 @@
       "status": 201,
       "mime": "JSON",
       "role": "admin",
+      "cookies": [
+        "session",
+        "cart"
+      ],
       "request": {
         "line": "POST /api/admin/users HTTP/1.1",
         "headers": [
@@ -2448,7 +2479,7 @@
             "application/json"
           ]
         ],
-        "body": "{\"email\":\"[REDACTED:email]\",\"role\":\"staff\"}",
+        "body": "{\"email\":\"[REDACTED]\",\"role\":\"staff\"}",
         "truncated": false
       },
       "response": {
@@ -2477,6 +2508,10 @@
       "status": 200,
       "mime": "JSON",
       "role": "admin",
+      "cookies": [
+        "session",
+        "cart"
+      ],
       "request": {
         "line": "GET /api/admin/audit HTTP/1.1",
         "headers": [
@@ -2526,6 +2561,15 @@
       "status": 200,
       "mime": "HTML",
       "role": "user",
+      "cookies": [
+        "session",
+        "cart"
+      ],
+      "page": {
+        "title": null,
+        "links": [],
+        "forms": []
+      },
       "request": {
         "line": "GET / HTTP/1.1",
         "headers": [
@@ -2591,6 +2635,25 @@
       "status": 200,
       "mime": "HTML",
       "role": "user",
+      "cookies": [
+        "session",
+        "cart"
+      ],
+      "page": {
+        "title": "Sign in",
+        "links": [],
+        "forms": [
+          {
+            "page": "shop.example.com/login",
+            "action": "api.example.com/auth/login",
+            "method": "POST",
+            "inputs": [
+              "username",
+              "password"
+            ]
+          }
+        ]
+      },
       "request": {
         "line": "GET /login HTTP/1.1",
         "headers": [
@@ -2636,6 +2699,15 @@
       "status": 200,
       "mime": "HTML",
       "role": "user",
+      "cookies": [
+        "session",
+        "cart"
+      ],
+      "page": {
+        "title": null,
+        "links": [],
+        "forms": []
+      },
       "request": {
         "line": "GET /dashboard HTTP/1.1",
         "headers": [
@@ -2804,6 +2876,10 @@
       "status": 200,
       "mime": "JSON",
       "role": "user",
+      "cookies": [
+        "session",
+        "cart"
+      ],
       "request": {
         "line": "GET /api/me HTTP/1.1",
         "headers": [
@@ -2839,7 +2915,7 @@
             "gunicorn/21.2"
           ]
         ],
-        "body": "{\"id\":1,\"email\":\"[REDACTED:email]\",\"name\":\"Test Shopper\"}",
+        "body": "{\"id\":1,\"email\":\"[REDACTED]\",\"name\":\"Test Shopper\"}",
         "truncated": false
       }
     },
@@ -2853,6 +2929,10 @@
       "status": 200,
       "mime": "JSON",
       "role": "user",
+      "cookies": [
+        "session",
+        "cart"
+      ],
       "request": {
         "line": "GET /api/orders HTTP/1.1",
         "headers": [
@@ -2902,6 +2982,10 @@
       "status": 200,
       "mime": "JSON",
       "role": "user",
+      "cookies": [
+        "session",
+        "cart"
+      ],
       "request": {
         "line": "GET /api/orders/42 HTTP/1.1",
         "headers": [
@@ -2951,6 +3035,10 @@
       "status": 200,
       "mime": "JSON",
       "role": "user",
+      "cookies": [
+        "session",
+        "cart"
+      ],
       "request": {
         "line": "POST /api/checkout HTTP/1.1",
         "headers": [
@@ -3045,6 +3133,10 @@
       "status": 200,
       "mime": "JSON",
       "role": "user",
+      "cookies": [
+        "session",
+        "cart"
+      ],
       "request": {
         "line": "POST /api/export HTTP/1.1",
         "headers": [
@@ -3098,6 +3190,10 @@
       "status": 200,
       "mime": "JSON",
       "role": "user",
+      "cookies": [
+        "session",
+        "cart"
+      ],
       "request": {
         "line": "POST /graphql HTTP/1.1",
         "headers": [
@@ -3151,6 +3247,10 @@
       "status": 403,
       "mime": "JSON",
       "role": "user",
+      "cookies": [
+        "session",
+        "cart"
+      ],
       "request": {
         "line": "GET /api/admin/users HTTP/1.1",
         "headers": [

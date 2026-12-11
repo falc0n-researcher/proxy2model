@@ -1,0 +1,272 @@
+{
+  "_about": "Endpoints proxy2model must find in shop-anon.har (role anon) + shop-user.har (role user). See schema/README.md.",
+  "target": "https://shop.p2m.test",
+  "roles": [
+    "anon",
+    "user"
+  ],
+  "endpoints": [
+    {
+      "id": "ep_4edfdad94b46",
+      "method": "GET",
+      "host": "shop.p2m.test",
+      "path_template": "/api/admin/users",
+      "state": "observed",
+      "named_in_js": true,
+      "roles_seen": [
+        "anon",
+        "user"
+      ],
+      "status_by_role": {
+        "anon": [
+          "4xx"
+        ],
+        "user": [
+          "4xx"
+        ]
+      },
+      "cross_role_reason": null,
+      "params": [
+        [
+          "cookie",
+          "session"
+        ],
+        [
+          "header",
+          "Authorization"
+        ]
+      ]
+    },
+    {
+      "id": "ep_1ae42d944ef5",
+      "method": "POST",
+      "host": "shop.p2m.test",
+      "path_template": "/api/cart/items",
+      "state": "observed",
+      "named_in_js": true,
+      "roles_seen": [
+        "user"
+      ],
+      "status_by_role": {
+        "user": [
+          "2xx"
+        ]
+      },
+      "cross_role_reason": "partial_reach",
+      "params": [
+        [
+          "body",
+          "qty"
+        ],
+        [
+          "body",
+          "sku"
+        ],
+        [
+          "cookie",
+          "session"
+        ],
+        [
+          "header",
+          "Authorization"
+        ]
+      ]
+    },
+    {
+      "id": "ep_5f57e8576979",
+      "method": "POST",
+      "host": "shop.p2m.test",
+      "path_template": "/api/internal/export",
+      "state": "named_but_unreached",
+      "named_in_js": true,
+      "roles_seen": [],
+      "status_by_role": {},
+      "cross_role_reason": null,
+      "params": []
+    },
+    {
+      "id": "ep_e0c3a83feed6",
+      "method": "GET",
+      "host": "shop.p2m.test",
+      "path_template": "/api/me",
+      "state": "observed",
+      "named_in_js": false,
+      "roles_seen": [
+        "anon",
+        "user"
+      ],
+      "status_by_role": {
+        "anon": [
+          "4xx"
+        ],
+        "user": [
+          "2xx"
+        ]
+      },
+      "cross_role_reason": "status_divergence",
+      "params": [
+        [
+          "cookie",
+          "session"
+        ],
+        [
+          "header",
+          "Authorization"
+        ]
+      ]
+    },
+    {
+      "id": "ep_4bc7ae4e1d07",
+      "method": "GET",
+      "host": "shop.p2m.test",
+      "path_template": "/api/orders/{id}",
+      "state": "observed",
+      "named_in_js": false,
+      "roles_seen": [
+        "user"
+      ],
+      "status_by_role": {
+        "user": [
+          "2xx"
+        ]
+      },
+      "cross_role_reason": "partial_reach",
+      "params": [
+        [
+          "cookie",
+          "session"
+        ],
+        [
+          "header",
+          "Authorization"
+        ],
+        [
+          "path",
+          "id"
+        ]
+      ]
+    },
+    {
+      "id": "ep_3dcb327d6276",
+      "method": "DELETE",
+      "host": "shop.p2m.test",
+      "path_template": "/api/orders/{param}",
+      "state": "named_but_unreached",
+      "named_in_js": true,
+      "roles_seen": [],
+      "status_by_role": {},
+      "cross_role_reason": null,
+      "params": [
+        [
+          "path",
+          "param"
+        ]
+      ]
+    },
+    {
+      "id": "ep_15cd40746eee",
+      "method": "GET",
+      "host": "shop.p2m.test",
+      "path_template": "/api/products",
+      "state": "observed",
+      "named_in_js": true,
+      "roles_seen": [
+        "anon",
+        "user"
+      ],
+      "status_by_role": {
+        "anon": [
+          "2xx"
+        ],
+        "user": [
+          "2xx"
+        ]
+      },
+      "cross_role_reason": null,
+      "params": [
+        [
+          "cookie",
+          "session"
+        ],
+        [
+          "header",
+          "Authorization"
+        ],
+        [
+          "query",
+          "page"
+        ]
+      ]
+    },
+    {
+      "id": "ep_74861609f457",
+      "method": "GET",
+      "host": "shop.p2m.test",
+      "path_template": "/api/products/{id}",
+      "state": "observed",
+      "named_in_js": true,
+      "roles_seen": [
+        "anon"
+      ],
+      "status_by_role": {
+        "anon": [
+          "2xx"
+        ]
+      },
+      "cross_role_reason": "partial_reach",
+      "params": [
+        [
+          "path",
+          "id"
+        ]
+      ]
+    },
+    {
+      "id": "ep_f909ec7fb8a0",
+      "method": "PUT",
+      "host": "shop.p2m.test",
+      "path_template": "/api/profile",
+      "state": "observed",
+      "named_in_js": true,
+      "roles_seen": [
+        "user"
+      ],
+      "status_by_role": {
+        "user": [
+          "2xx"
+        ]
+      },
+      "cross_role_reason": "partial_reach",
+      "params": [
+        [
+          "body",
+          "name"
+        ],
+        [
+          "body",
+          "password"
+        ],
+        [
+          "cookie",
+          "session"
+        ],
+        [
+          "header",
+          "Authorization"
+        ]
+      ]
+    },
+    {
+      "id": "ep_c6807d7f91b2",
+      "method": "POST",
+      "host": "shop.p2m.test",
+      "path_template": "/login",
+      "state": "named_but_unreached",
+      "named_in_js": true,
+      "roles_seen": [],
+      "status_by_role": {},
+      "cross_role_reason": null,
+      "params": []
+    }
+  ]
+}

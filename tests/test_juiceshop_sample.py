@@ -88,7 +88,11 @@ def test_model_recovers_the_real_app(model):
     states = {}
     for n in eps:
         states[n.attrs["api_state"]] = states.get(n.attrs["api_state"], 0) + 1
-    assert states["BOTH"] >= 40 and states["STATIC_ONLY"] >= 10      # the bundle was read
+    # the bundle was read: some of its paths are bare strings on an endpoint with several methods, so no call is cited
+    unclear = [n for n in eps if n.attrs.get("path_named")]
+    assert states["BOTH"] + len(unclear) >= 40 and states["STATIC_ONLY"] >= 10
+    assert {n.attrs["path"] for n in unclear} >= {"/api/Cards", "/rest/wallet/balance"}
+    assert not any(e.type == "REFERENCES" and e.dst in {n.id for n in unclear} for e in model.edges)
     assert model.roles == {"anon", "user", "accountant", "admin"}
     labels = {n.label for n in eps}
     # ids and codes collapse instead of fanning out

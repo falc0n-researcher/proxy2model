@@ -65,7 +65,7 @@ def diff_models(old: Model, new: Model) -> dict:
     totals = {"appeared": 0, "gone": 0}
 
     def area(name):
-        return areas.setdefault(name, {"area": name, "appeared": [], "gone": []})
+        return areas.setdefault(name, {"area": name, "appeared": [], "changed": [], "gone": []})
 
     def _keys(m: Model, method_known: bool) -> set:
         return {(n.attrs.get("host"), match_key(n.attrs.get("path", "")))
@@ -104,13 +104,25 @@ def diff_models(old: Model, new: Model) -> dict:
             if why is None:
                 continue
             area(area_of.get(n.label, kind))["gone"].append({
-                "kind": kind, "label": n.label, "why": why})
+                "kind": kind, "label": n.label, "why": why, "evidence": list(n.evidence[:3])})
             totals["gone"] += 1
+
+    # what stayed but moved (a status, a cookie flag, a server) is read the same way `diff` reads it
+    from .diff import diff_models as compare
+    totals["changed"] = 0
+    for c in compare(old, new)["changed"]:
+        if c.get("code_evidence") is not None or c["kind"] == "stack":
+            continue                # a closed gap is above; the stack is the host's business
+        area(area_of.get(c["label"], c["kind"]))["changed"].append({
+            "kind": c["kind"], "label": c["label"], "why": "; ".join(x["summary"] for x in c["changes"]),
+            "evidence": c["evidence"]})
+        totals["changed"] += 1
 
     lines = []
     for a in sorted(areas.values(),
-                    key=lambda a: (-(len(a["appeared"]) + len(a["gone"])), a["area"])):
-        if a["appeared"] or a["gone"]:
+                    key=lambda a: (-(len(a["appeared"]) + len(a["changed"]) + len(a["gone"])), a["area"])):
+        if a["appeared"] or a["gone"] or a["changed"]:
+            a["changed"].sort(key=lambda x: (x["kind"], x["label"]))
             a["appeared"].sort(key=lambda x: (x["kind"], x["label"]))
             a["gone"].sort(key=lambda x: (x["kind"], x["label"]))
             lines.append(a)
@@ -119,6 +131,7 @@ def diff_models(old: Model, new: Model) -> dict:
         "app": new.name,
         "totals": totals,
         "note": "Drift between two captures. An appearance is a change in the "
-                "attack surface to understand, never a finding.",
+                "attack surface to understand, never a finding. Something gone was not in the newer capture, "
+                "which does not show the app removed it; its evidence ids are from the older build.",
         "areas": lines,
     }

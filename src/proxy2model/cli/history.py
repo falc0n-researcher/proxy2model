@@ -23,6 +23,17 @@ def _db_path(args):
     return db_path(args)
 
 
+def _busy(outdir: str) -> bool:
+    from .common import _alive, _read_marker
+    found = _read_marker(outdir)
+    return bool(found) and _alive(found["pid"])
+
+
+def _out_flag(args) -> str:
+    from .common import _out_flag as flag
+    return flag(args)
+
+
 def _changes_since_previous(db_path: str, build_id: int | None) -> dict | None:
     """The drift from the build before this one, for the report. None on a first build or any trouble."""
     if not build_id or build_id < 2:
@@ -47,7 +58,8 @@ def _snapshot_of(conn, bid: int):
     if snap is None:
         raise ValueError(f"no build #{bid} in graph.db")
     row = conn.execute("SELECT built_at, label FROM builds WHERE id=?", (bid,)).fetchone()
-    return from_dict(snap), {"id": bid, "built_at": row["built_at"], "label": row["label"] or ""}
+    return from_dict(snap), {"id": bid, "built_at": row["built_at"], "label": row["label"] or "",
+                             "version": snap.get("version") or ""}
 
 
 def cmd_watch(args) -> int:
@@ -95,6 +107,10 @@ def cmd_watch(args) -> int:
                 if not args.once and last.get(fn) != sig((mtime, fn, size)):
                     last[fn] = sig((mtime, fn, size))
                     continue
+                if _busy(outdir):
+                    # another build (or a browse session) holds the folder: try again next round, do not give up
+                    print(f"watch: {outdir} is being built by another process; {fn} waits", file=sys.stderr)
+                    break
                 label = os.path.splitext(fn)[0]
                 argv = ["build", os.path.join(folder, fn), "-w", args.webapp, "--out", args.out, "--label", label]
                 for flag, val in (("--role", args.role), ("--skip-tools", args.skip_tools)):
@@ -182,7 +198,7 @@ def cmd_builds(args) -> int:
     for r in rows:
         print(f"  {r['id']:>3}  {r['built_at']:<20} {r['nodes']:>6} {r['edges']:>6} {r['exchanges']:>8}  {r['label']}")
     if len(rows) > 1:
-        print(f"\ncompare two:  proxy2model diff {args.webapp} {rows[-2]['id']} {rows[-1]['id']}")
+        print(f"\ncompare two:  proxy2model diff {args.webapp} {rows[-2]['id']} {rows[-1]['id']}{_out_flag(args)}")
     return 0
 
 
@@ -205,7 +221,7 @@ def cmd_diff(args) -> int:
             older = store.resolve_build(conn, a_ref if args.a is not None else "previous")
         if older == newer:
             print(f"build #{older} is compared with itself; pick two different builds "
-                  f"(`proxy2model builds {args.webapp}` lists them)", file=sys.stderr)
+                  f"(`proxy2model builds {args.webapp}{_out_flag(args)}` lists them)", file=sys.stderr)
             return 2
         if older > newer:
             older, newer = newer, older

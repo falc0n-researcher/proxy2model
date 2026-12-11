@@ -11,11 +11,11 @@ Build the model and name its unknowns ([../PLAYBOOK.md](../PLAYBOOK.md), stage 7
 | --- | --- |
 | `AUTHENTICATED_STATE_NOT_OBSERVED` | 5 |
 | `API_PURPOSE_UNKNOWN`, `ROLE_NOT_TAGGED` | 4 |
-| `AUTHORIZATION_UNKNOWN` | 3 |
-| `ENDPOINT_ONLY_ERRORED`, `SCRIPT_PARTIALLY_SCANNED` | 2 |
-| `CAPTURE_ITEMS_SKIPPED` | 1 |
+| `AUTHORIZATION_UNKNOWN`, `SCRIPT_NOT_READ` | 3 |
+| `ENDPOINT_ONLY_ERRORED`, `SCRIPT_PARTIALLY_SCANNED`, `BODIES_NOT_READ`, `REFERENCE_AMBIGUOUS` | 2 |
+| `CAPTURE_ITEMS_SKIPPED`, `SOURCE_MAP_NOT_CAPTURED` | 1 |
 
-Add 1 when the unknown is on a privileged-looking path.
+Add 1 when the unknown is on a privileged-looking path. `proxy2model gaps` prints both as `why:`. The number orders the list; it is not a risk score.
 
 ## Produce
 

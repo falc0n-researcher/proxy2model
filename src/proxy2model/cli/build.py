@@ -9,9 +9,9 @@ import sqlite3
 import sys
 
 from ..report import shot
-from ..atomic import atomic_write
+from ..atomic import Batch, atomic_write
 from ..ingest.parse import parse_items
-from ..core.model import build, dump_model
+from ..core.model import build, capture_account, describe_rejected, dump_model
 from ..core.context import context_package
 from ..report.animate import render_terminal, write_svg
 from ..report.html import write_html_report
@@ -24,21 +24,47 @@ from . import ui
 from .history import _changes_since_previous
 from .common import (
     EXPORTS,
-    DEFAULT_INPUT, _init_key, _inputs_dir, _save_input, _stage_input, _drop_if_empty, _clear_inputs, _load_inputs, _scope,
+    DEFAULT_INPUT, WriteFailed, _out_flag, _begin_build, _end_build, _set_marker, _init_key, _inputs_dir, _save_input, _stage_input, _drop_if_empty, _clear_inputs, _load_inputs, _scope,
 )
 
 
+def _claimed(fn):
+    """Run a build command with its output folder claimed: one build at a time, and what a stopped one left is
+    cleared first. The claim stays only if the build stopped after graph.db took the new build."""
+    def run(args) -> int:
+        outdir = os.path.join(args.out, args.webapp)
+        try:
+            os.makedirs(outdir, exist_ok=True)
+            busy = _begin_build(outdir)
+        except OSError as e:
+            print(f"could not write outputs to {outdir}: {e}", file=sys.stderr)
+            return 2
+        if busy:
+            print(busy, file=sys.stderr)
+            return 2
+        args._marker, args._mixed = True, False
+        try:
+            return fn(args)
+        finally:
+            _end_build(outdir, keep_marker=args._mixed)
+    run.__name__, run.__doc__ = fn.__name__, fn.__doc__
+    return run
+
+
+@_claimed
 def cmd_build(args) -> int:
     _init_key()
     stats: dict = {}
     outdir = os.path.join(args.out, args.webapp)
-    os.makedirs(outdir, exist_ok=True)
     staged = None
     try:
         staged, count = _stage_input(outdir, parse_items(
             args.log, role=args.role, stats=stats,
             skip_tools=tuple((args.skip_tools or "").split(",")),
             only_tools=tuple((args.only_tools or "").split(","))), stats)
+    except WriteFailed as e:
+        print(f"could not write outputs to {outdir}: {e} (the capture itself was not the problem)", file=sys.stderr)
+        return 2
     except (OSError, ValueError, SyntaxError) as e:
         _drop_if_empty(outdir)
         if str(args.log).lower().endswith(".har"):
@@ -67,7 +93,6 @@ def cmd_build(args) -> int:
                   file=sys.stderr)
     if not count:
         os.remove(staged)
-        _drop_if_empty(outdir)
         if stats.get("items", 0) == 0:
             print(f"{args.log}: no requests found. This does not look like a Burp "
                   "'Save items' export, a Logger++ CSV, a HAR or a Caido export.\n"
@@ -86,25 +111,33 @@ def _build_from(args, exchanges: list, stats: dict, staged: str | None = None) -
     outdir = os.path.join(args.out, args.webapp)
     os.makedirs(outdir, exist_ok=True)
 
-    # A role build adds to (or replaces) that role's input; anything else starts over. The new input
-    # is in place before the old ones go, so a crash in between never leaves the folder with neither.
+    # A role build adds to (or replaces) that role's input; anything else starts over. The saved inputs
+    # change only once every output is written, so a build stopped before then leaves them as they were.
     key = args.role or DEFAULT_INPUT
-    if staged:
-        os.replace(staged, os.path.join(_inputs_dir(outdir), key + ".jsonl"))
-    else:
-        _save_input(outdir, key, exchanges, stats)
-    if args.role is None or args.fresh:
-        _clear_inputs(outdir, keep=key)
-    else:
-        _clear_inputs(outdir, only=DEFAULT_INPUT, keep=key)
+    if not staged:
+        staged = _save_input(outdir, key, exchanges, stats)
     exchanges.clear()                   # the saved input is the source from here; free the copy
-    return _write_outputs(args, outdir)
+    d = _inputs_dir(outdir)
+    have = [fn[:-6] for fn in (os.listdir(d) if os.path.isdir(d) else ()) if fn.endswith(".jsonl")]
+    drop = [k for k in have if k != key and (args.role is None or args.fresh or k == DEFAULT_INPUT)]
+    if drop:
+        # a build replaces what came before; said, so nobody loses a capture without knowing
+        print(ui.warn(f"this build replaces the earlier input(s) {', '.join(sorted(drop))}"
+                      + (": a role build starts over from untagged traffic, so rebuild that capture with --role "
+                         "<name> to keep it" if args.role and DEFAULT_INPUT in drop else
+                         "; add --role to each capture to merge them") + " (earlier builds stay in graph.db)"),
+              file=sys.stderr)
+    return _write_outputs(args, outdir, plan={"key": key, "path": staged, "drop": drop})
 
 
-def _write_outputs(args, outdir: str, replace_build: int | None = None, quiet: bool = False) -> int:
+def _write_outputs(args, outdir: str, replace_build: int | None = None, quiet: bool = False,
+                   plan: dict | None = None) -> int:
     """Build the model from every saved input and write every output. `browse` calls this on each
-    rebuild with `quiet` and the build to overwrite; the build id and counts are left on `args`."""
-    all_ex, all_stats, merged = _load_inputs(outdir)
+    rebuild with `quiet` and the build to overwrite; the build id and counts are left on `args`.
+
+    Every file is written beside its target and they replace the old ones together, after graph.db has the
+    build. `plan` (from `_load_inputs`) goes into place last."""
+    all_ex, all_stats, merged = _load_inputs(outdir, plan)
 
     m = build(all_ex, name=args.webapp, seed_host=getattr(args, "seed_host", None), scope=_scope(args),
               stats=all_stats)
@@ -120,41 +153,63 @@ def _write_outputs(args, outdir: str, replace_build: int | None = None, quiet: b
         print(f"could not use the screenshot: {e}", file=sys.stderr)
         return 2
 
+    batch = Batch()
     try:
-        with atomic_write(os.path.join(outdir, "model.json")) as f:
+        with batch.write(os.path.join(outdir, "model.json")) as f:
             f.writelines(dump_model(m, indent=2))
+        from ..core.v1 import to_v1, dumps as v1_dumps
+        with batch.write(os.path.join(outdir, "model.v1.json")) as f:
+            f.write(v1_dumps(to_v1(m)))
         db_path = os.path.join(outdir, store.DB_NAME)
+        if getattr(args, "_marker", False):
+            _set_marker(outdir, "committing")       # a stop from here on may leave graph.db ahead of the files
         dbs = store.write_db(m, db_path, osint=osint_data, label=getattr(args, "label", None),
                              replace_build=replace_build)
         args._build_id, args._counts = dbs.get("build"), m.counts()
+        args._mixed = getattr(args, "_marker", False)
         if dbs.get("damaged"):
             print(ui.warn(f"{db_path} was damaged; kept it aside as {dbs['damaged']} and started a "
                           "new graph.db (earlier builds are in the kept file)"), file=sys.stderr)
         write_html_report(m, os.path.join(outdir, "report.html"),
                           osint=osint_data, lens=args.lens, db_path=db_path, screenshot=picture,
-                          changes=_changes_since_previous(db_path, dbs.get("build")))
+                          changes=_changes_since_previous(db_path, dbs.get("build")), batch=batch)
         if picture:
-            with atomic_write(os.path.join(outdir, shot.filename(picture[0])), "wb") as f:
+            with batch.write(os.path.join(outdir, shot.filename(picture[0])), "wb") as f:
                 f.write(picture[1])
-        with atomic_write(os.path.join(outdir, "context.json")) as f:
+        with batch.write(os.path.join(outdir, "context.json")) as f:
             # compact: this file is pasted into an AI, where indentation is tokens
             json.dump(context_package(m, lens=args.lens, cap=args.cap,
                                       osint=osint_data), f, separators=(",", ":"))
-        with atomic_write(os.path.join(outdir, "openapi.json")) as f:
+        with batch.write(os.path.join(outdir, "openapi.json")) as f:
             json.dump(to_openapi(m), f, indent=2)
         exports = os.path.join(outdir, EXPORTS)
         os.makedirs(exports, exist_ok=True)
-        write_svg(m, os.path.join(exports, "build.svg"))
-        with atomic_write(os.path.join(exports, "graph.json")) as f:
+        write_svg(m, os.path.join(exports, "build.svg"), batch=batch)
+        with batch.write(os.path.join(exports, "graph.json")) as f:
             json.dump(to_graph_json(m), f, indent=2)
-        with atomic_write(os.path.join(exports, "graph.graphml")) as f:
+        with batch.write(os.path.join(exports, "graph.graphml")) as f:
             f.write(to_graphml(m))
+        batch.commit()
+        if plan:
+            os.replace(plan["path"], os.path.join(_inputs_dir(outdir), plan["key"] + ".jsonl"))
+            for gone in plan["drop"]:
+                _clear_inputs(outdir, only=gone)
+        args._mixed = False
+        if getattr(args, "_marker", False):
+            _set_marker(outdir, "preparing")         # files and graph.db agree again (browse rebuilds many times)
         for old in ("build.svg", "graph.json", "graph.graphml"):     # where versions before 2.0 put them
             if os.path.isfile(os.path.join(outdir, old)):
                 os.remove(os.path.join(outdir, old))
     except (OSError, ValueError, sqlite3.Error) as e:
+        batch.abort()
         print(f"could not write outputs to {outdir}: {e}", file=sys.stderr)
+        if getattr(args, "_mixed", False):
+            print("graph.db already holds this build; the other files are from the build before. "
+                  "Build again once the cause is fixed.", file=sys.stderr)
         return 2
+    except BaseException:
+        batch.abort()
+        raise
 
     if quiet:
         args._model = m
@@ -177,8 +232,20 @@ def _summary(args, outdir: str, m, stats: dict, merged: list[str]) -> str:
              ui.row("input", str(source))]
     if roles:
         lines.append(ui.row("roles", ", ".join(roles) + ui.style("  (merged into one model)", "dim")))
-    if stats.get("skipped"):
-        lines.append(ui.row("skipped", f"{stats['skipped']} unparseable items"))
+    account = capture_account(m)
+    if account["rejected"]:
+        lines.append(ui.row("skipped", f"{account['rejected']} of {account['records']} records: "
+                                       + "; ".join(describe_rejected(account))))
+    if account["noise"] or account["excluded"]:
+        lines.append(ui.row("set aside", " · ".join(f"{n} {what}" for n, what in (
+            (account["noise"], "scanner or bot-detection"), (account["excluded"], "by tool filter")) if n)))
+    unread = [u for u in m.unknowns if u.type in ("SCRIPT_NOT_READ", "BODIES_NOT_READ")]
+    if unread:
+        scripts = sum(u.type == "SCRIPT_NOT_READ" for u in unread)
+        what = [f"{scripts} script{'' if scripts == 1 else 's'} not read"] if scripts else []
+        what += [k for u in unread if u.type == "BODIES_NOT_READ" for k in u.we_know]
+        lines.append(ui.row("unread", "; ".join(what)))
+    unclear = [u for u in m.unknowns if u.type == "REFERENCE_AMBIGUOUS"]
     lines += [
         ui.row("scope", ", ".join(m.scope) or "none"),
         "",
@@ -186,18 +253,20 @@ def _summary(args, outdir: str, m, stats: dict, merged: list[str]) -> str:
                                     ui.stat(c["endpoints"], "API"), ui.stat(c["parameters"], "param"),
                                     ui.stat(c["unknowns"], "unknown")])),
         ui.row("APIs", f"{st.get('RUNTIME_ONLY', 0)} seen in traffic only · "
-                       f"{st.get('STATIC_ONLY', 0)} in code only · {st.get('BOTH', 0)} both"),
+                       f"{st.get('STATIC_ONLY', 0)} in code only · {st.get('BOTH', 0)} both"
+                       + (f"\n{len(unclear)} path(s) in code fit more than one API (see gaps)" if unclear else "")),
         "",
         ui.row("output", ui.style(outdir.rstrip("/") + "/", "bold") + "\n" + ui.files([
             ("report.html", "open in a browser"),
             ("model.json", "the model and the request behind every claim"),
+            ("model.v1.json", "the same, in the stable v1 schema for other tools"),
             ("openapi.json", "the observed API, OpenAPI 3.0"),
             ("context.json", "what to hand an AI instead of raw traffic"),
             ("graph.db", "the model as a SQLite graph"),
             (EXPORTS + "/", "graph.json · graph.graphml · build.svg"),
         ])),
         "",
-        ui.row("next", f"proxy2model query {args.webapp} help"),
+        ui.row("next", f"proxy2model query {args.webapp} help{_out_flag(args)}"),
     ]
     return "\n".join(lines)
 
@@ -272,6 +341,7 @@ def _wants_screenshot(args, headers, cookies, journeys, local_storage) -> bool:
                 or any(k.lower() in ("authorization", "cookie") for k in headers))
 
 
+@_claimed
 def cmd_crawl(args) -> int:
     from ..ingest import crawl as crawl_mod
     from ..ingest.parse import parse_elements
@@ -360,7 +430,9 @@ def cmd_crawl(args) -> int:
           f"(budget {cfg.max_requests or 'unlimited'} requests, depth {cfg.max_depth})", file=sys.stderr)
     try:
         res = crawler.run()
-    except KeyboardInterrupt:
+    except KeyboardInterrupt as e:
+        if type(e).__name__ == "_Stopped":          # SIGTERM stops; Ctrl-C keeps what was fetched
+            raise
         print("crawl: interrupted; building from what was fetched", file=sys.stderr)
         res = crawl_mod.CrawlResult(crawler.items, crawler.stats, crawler.forms, crawler.scope)
     st = res.stats

@@ -22,9 +22,40 @@ def _umask() -> int:
 _NEW_FILE_MODE = 0o666 & ~_umask()
 
 
+class Batch:
+    """Files that appear together: each is written in full beside its target, and none replaces its target
+    until `commit()`. A build stopped part way leaves every earlier output as it was."""
+
+    def __init__(self):
+        self.ready: list[tuple[str, str]] = []
+
+    def write(self, path: str, mode: str = "w", encoding: str = "utf-8", perms: int | None = None):
+        return atomic_write(path, mode, encoding, perms, batch=self)
+
+    def commit(self) -> None:
+        for tmp, target in self.ready:
+            os.replace(tmp, target)
+        self.ready = []
+
+    def abort(self) -> None:
+        for tmp, _ in self.ready:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        self.ready = []
+
+
+def is_leftover(name: str) -> bool:
+    """A temporary file `atomic_write` made, as a stopped process leaves it."""
+    return name.startswith(".") and name.endswith(".tmp") and name.count(".") >= 3
+
+
 @contextmanager
-def atomic_write(path: str, mode: str = "w", encoding: str = "utf-8", perms: int | None = None):
-    """Like `open(path, mode)`, but the file only appears, whole, when the block finishes without error.
+def atomic_write(path: str, mode: str = "w", encoding: str = "utf-8", perms: int | None = None,
+                 batch: Batch | None = None):
+    """Like `open(path, mode)`, but the file only appears, whole, when the block finishes without error
+    (or, in a `batch`, when the batch is committed).
 
     The file keeps an existing target's permissions, else gets the usual umask ones, or `perms` when given.
     """
@@ -47,7 +78,10 @@ def atomic_write(path: str, mode: str = "w", encoding: str = "utf-8", perms: int
             yield f
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, target)
+        if batch is None:
+            os.replace(tmp, target)
+        else:
+            batch.ready.append((tmp, target))
     except BaseException:
         try:
             os.remove(tmp)

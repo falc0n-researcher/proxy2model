@@ -24,7 +24,7 @@ OUT = os.path.join(ROOT, "assets", "readme")
 INK, EMBER, CREAM, BRIGHT, MUTED, FAINT, CARD = "#0b0a08", "#e85002", "#ded2c0", "#f6f1e9", "#a39a8d", "#6f6a61", "#100e0b"
 
 # from the four-role Juice Shop build: proxy2model samples/juiceshop-$r.xml -w juiceshop --role $r
-FIGURES = {"requests": 417, "endpoints": 104, "code_only": 16, "roles": 4, "paths": 68, "ops": 88, "masked": 79,
+FIGURES = {"requests": 417, "endpoints": 104, "code_only": 16, "roles": 4, "paths": 68, "ops": 88, "masked": 86,
            # proxy2model cross-role juiceshop --low anon --high user; context.json against the decoded capture
            "priv_reached": 2, "anon_writes": 2, "context_k": 37, "raw_k": 440}
 

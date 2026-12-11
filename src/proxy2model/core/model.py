@@ -27,7 +27,7 @@ from dataclasses import asdict, dataclass, field
 
 from .domains import registrable_domain  # noqa: F401  (re-exported)
 from ..ingest.extract import VAR_BASE
-from ..ingest.parse import Exchange, ev_pack, ev_unpack
+from ..ingest.parse import REJECTED, Exchange, ev_pack, ev_unpack
 
 API_HINT = re.compile(r"/(api|v\d+|graphql|rest|gql)(/|$)", re.I)
 PRIV_RE = re.compile(
@@ -217,6 +217,33 @@ def in_scope(host: str, scope: list[str]) -> bool:
     return False
 
 
+_PORT = re.compile(r":\d+$")
+
+
+def _split_ports(exchanges: list[Exchange]) -> None:
+    """Tell `h:8443` from `h` when the capture has both: another port is another application.
+
+    A host seen on one port keeps its plain name, so its ids stay as they were. When 80 or 443 is among the
+    ports, that one keeps the plain name and only the others carry theirs."""
+    name = lambda ex: _PORT.sub("", ex.host) if ex.host.count(":") == 1 else ex.host
+    ports: dict[str, set] = defaultdict(set)
+    for ex in exchanges:
+        ports[name(ex)].add(0 if ex.port in (None, 80, 443) else ex.port)
+    split = {h for h, ps in ports.items() if len(ps) > 1}
+
+    def known_as(host):
+        if not host or host.count(":") != 1:
+            return host                                   # no port, or an IPv6 literal
+        bare = _PORT.sub("", host)
+        return host if bare in split else bare
+
+    for ex in exchanges:
+        bare = name(ex)
+        ex.host = f"{bare}:{ex.port}" if bare in split and ex.port not in (None, 80, 443) else bare
+        ex.referer_host = known_as(ex.referer_host)
+        ex.js_refs = [(m, known_as(h), *rest) for m, h, *rest in ex.js_refs]
+
+
 def match_key(path: str) -> str:
     """Placeholder-insensitive key: `/users/{id}` and `/users/{param}` match."""
     key = _PLACEHOLDER_RE.sub("{}", path)
@@ -402,6 +429,7 @@ def build(exchanges: list[Exchange], name: str, seed_host: str | None = None,
     if len({ex.index for ex in exchanges}) != len(exchanges):
         for n, ex in enumerate(exchanges):
             ex.index = n + 1
+    _split_ports(exchanges)
     m.stats["slug_templates_folded"] = collapse_siblings(exchanges)
     if seed_host is not None and not any(ex.host == seed_host and not _is_redirect(ex) for ex in exchanges):
         seed_host = None        # the given host only redirected elsewhere (example.com -> www.example.com)
@@ -429,6 +457,18 @@ def build(exchanges: list[Exchange], name: str, seed_host: str | None = None,
             "host": ex.host, "path": ex.path_template, "status": ex.status,
             "mime": ex.mime, "role": role,
         }
+        for side, gap in ex.body_gap.items():
+            by = m.stats.setdefault("bodies_not_read", {}).setdefault(side, {})
+            by[gap] = by.get(gap, 0) + 1
+        if ex.ts:
+            ev_entry["ts"] = ex.ts
+        if ex.cookie_names:
+            ev_entry["cookies"] = list(ex.cookie_names)
+        if ex.page:
+            ev_entry["page"] = ex.page                      # title, links and forms from the whole page
+        noise = "probe" if is_probe(ex) else f"bot:{ex.beacon}" if ex.beacon else ""
+        if noise:
+            ev_entry["noise"] = noise                       # set aside: a scanner's payload or a sensor post     # names only: the values never leave the parser
         m.evidence_log.append_packed(ev_entry, ex.ev_z)
         for s in ex.secrets:
             _add_secret(m, s.as_dict(), i)
@@ -558,6 +598,8 @@ def build(exchanges: list[Exchange], name: str, seed_host: str | None = None,
             for loc, params in (("query", ex.query_params), ("body", ex.body_params)):
                 for pname, _ in params:
                     pid = f"param:{node.id}:{pname}"
+                    if pid in m.nodes and m.nodes[pid].attrs.get("location") != loc:
+                        pid = f"param:{node.id}:{loc}:{pname}"        # `id` in the query and in the form
                     pn = m.add_node(pid, "parameter", 4, pname, location=loc, types=[])
                     t = seen_types.get((loc, pname))
                     if t and t not in pn.attrs.setdefault("types", []):
@@ -609,6 +651,8 @@ def build(exchanges: list[Exchange], name: str, seed_host: str | None = None,
                 etype = {"endpoint": "CALLS", "script": "INCLUDES"}.get(kind, "NAVIGATES_TO")
                 m.add_edge(page, src, etype, "OBSERVED", i)
 
+    app_hosts = {n.attrs["host"] for n in m.nodes.values() if n.type in ("route", "endpoint")}
+    unclear: dict[tuple, tuple[set, set]] = {}
     for ex in exchanges:
         if not ex.js_refs or is_probe(ex):
             continue
@@ -618,12 +662,8 @@ def build(exchanges: list[Exchange], name: str, seed_host: str | None = None,
         src = _node_for(m, ex, kind) if kind else None
         if src is None:
             continue
-        # relative references run against the page origin, not the script host
-        base_host = ex.host
-        if not in_scope(base_host, m.scope) or kind == "script":
-            base_host = (ex.referer_host if ex.referer_host and in_scope(ex.referer_host, m.scope)
-                         else primary)
-        for method, host, path, _ref_kind in ex.js_refs:
+        base_host = _page_host(m, ex, kind, app_hosts)
+        for method, host, path, ref_kind in ex.js_refs:
             var_base = host == VAR_BASE
             if var_base:
                 host = None                 # matched against any host; never pinned to the page's
@@ -635,16 +675,21 @@ def build(exchanges: list[Exchange], name: str, seed_host: str | None = None,
                 continue
             if host is None and not first_party:
                 continue    # vendor code: its relative paths are the vendor's business
-            cands = [nid for nid in by_key.get(match_key(path), [])
-                     if (host is None or m.nodes[nid].attrs["host"] == host)
-                     and (method is None or m.nodes[nid].attrs["method"] == method)]
+            pool = by_key.get(match_key(path), [])
+            at, method, cands, fits = _resolve(m, pool, method, host, path, ref_kind,
+                                               None if var_base else base_host)
+            if fits:                                 # it fits more than one endpoint: cite none of them
+                hit = unclear.setdefault((method or "*", path), (set(), set()))
+                hit[0].update(fits)
+                hit[1].add(i)
+                continue
             if cands:
                 for nid in cands:
                     referenced.add(nid)
                     m.evidence(nid, i)
                     m.add_edge(src, nid, "REFERENCES", "INFERRED", i)
                 continue
-            target_host = VAR_BASE if var_base else host or base_host
+            target_host = at
             meth = method or "*"
             eid = f"endpoint:{meth}:{target_host}:{path}"
             prefix = "" if target_host == primary else target_host
@@ -661,11 +706,71 @@ def build(exchanges: list[Exchange], name: str, seed_host: str | None = None,
     m.stack = _build_stack(m, exchanges)
     _reconcile(m, referenced, runtime_seen)
     _emit_unknowns(m, exchanges)
+    _emit_unclear(m, unclear)
     for n in m.nodes.values():
         n.evidence.sort()
     for e in m.edges:
         e.evidence.sort()
     return m
+
+
+def _page_host(m: Model, ex: Exchange, kind: str, app_hosts: set) -> str | None:
+    """The host a relative URL in this code runs against: the page's, not the script's. None when the capture does
+    not say, as for a script on a static host requested with no Referer while several apps were walked."""
+    if kind != "script":
+        return ex.host
+    # a module imported by another script names that script as its Referer, which says nothing about the page
+    from_script = re.search(r"\.(?:m?js|css)$", (ex.referer_path or "").partition("?")[0])
+    if ex.referer_host and in_scope(ex.referer_host, m.scope) and not from_script:
+        return ex.referer_host
+    if ex.host in app_hosts:
+        return ex.host
+    if len(app_hosts) == 1:
+        return next(iter(app_hosts))
+    return None if app_hosts or not in_scope(ex.host, m.scope) else ex.host
+
+
+def _resolve(m: Model, pool: list[str], method, host, path: str, ref_kind: str, page_host):
+    """Which observed endpoints a code reference names: (host, method, node ids, unclear node ids).
+
+    `pool` holds every observed endpoint on this path. No ids at all means none of them, so the reference stands
+    for a path nobody requested; unclear ids mean several fit and nothing in the capture says which."""
+    attr = lambda nid, k: m.nodes[nid].attrs[k]
+    hosts = {attr(nid, "host") for nid in pool}
+    at = host or page_host
+    if not host and (page_host is None or (page_host not in hosts and ref_kind in ("call", "string"))):
+        # a variable base URL, or a client that may prepend one: the path alone has to tell
+        if len(hosts) > 1:
+            return None, method, [], [nid for nid in pool if method in (None, attr(nid, "method"))] or pool
+        at = next(iter(hosts)) if hosts else page_host or VAR_BASE
+    here = [nid for nid in pool if attr(nid, "host") == at]
+    here = [nid for nid in here if attr(nid, "path") == path] or here        # `/a` before `/a/`
+    if method is None and here:
+        seen = {attr(nid, "method") for nid in here}
+        if ref_kind == "fetch_get":
+            method = "GET"
+        elif len(seen) > 1:
+            return at, None, [], here
+        else:
+            return at, None, here, []
+    return at, method, [nid for nid in here if method is None or attr(nid, "method") == method], []
+
+
+def _emit_unclear(m: Model, unclear: dict) -> None:
+    for (method, path), (fits, seen_in) in sorted(unclear.items()):
+        for n in fits:
+            if m.nodes[n].attrs.get("api_state") == "RUNTIME_ONLY":
+                m.nodes[n].attrs["path_named"] = True      # "never named in code" would be wrong as well
+        names = sorted({f"{m.nodes[n].attrs['method']} {m.nodes[n].attrs['host']}{m.nodes[n].attrs['path']}"
+                        for n in fits})
+        more = f" and {len(names) - 6} more" if len(names) > 6 else ""
+        m.unknowns.append(Unknown(
+            "REFERENCE_AMBIGUOUS", f"reference:{method} {path}",
+            [f"code names {'' if method == '*' else method + ' '}{path} ({', '.join(f'ev_{i}' for i in sorted(seen_in)[:5])})",
+             f"it could be {', '.join(names[:6])}{more}"],
+            "which of these endpoints the code calls",
+            "read the call in the script for its method and base URL, or use the feature and capture the request",
+        ))
 
 
 def _node_for(m: Model, ex: Exchange, kind: str | None) -> str | None:
@@ -791,6 +896,124 @@ def _reconcile(m: Model, referenced: set[str], runtime_seen: set[str]) -> None:
             node.attrs["api_state"] = "RUNTIME_ONLY"
 
 
+def capture_account(m: Model) -> dict:
+    """Where every record of the capture went. Each has one disposition, so
+    records = modeled + noise + excluded + rejected; `unaccounted` appears only if that ever fails."""
+    s = m.stats
+    noise = s.get("probe_requests", 0) + s.get("bot_detection_requests", 0)
+    kept, excluded, rejected = len(m.evidence_log), s.get("filtered", 0), s.get("skipped", 0)
+    reasons = dict(sorted((s.get("rejected") or {}).items()))
+    if rejected > sum(reasons.values()):                 # an input saved before reasons were kept
+        reasons["unreadable"] = reasons.get("unreadable", 0) + rejected - sum(reasons.values())
+    out = {
+        "records": s.get("items", kept + rejected) + excluded,
+        "modeled": kept - noise, "noise": noise, "excluded": excluded, "rejected": rejected,
+        # a data: URL is not lost traffic; a request with no answer, or a damaged record, is
+        "complete": not any(n for r, n in reasons.items() if r != "not_http"),
+        "rejected_reasons": reasons, "rejected_at": list(s.get("rejected_at") or []),
+        "bodies_not_read": {side: dict(sorted(by.items())) for side, by in sorted((s.get("bodies_not_read") or {}).items())},
+    }
+    lost = out["records"] - kept - excluded - rejected
+    if lost:
+        out["unaccounted"], out["complete"] = lost, False
+    return out
+
+
+def describe_rejected(account: dict) -> list[str]:
+    """["2 never got a response (a.har records 3, 9)", ...]: reasons and record numbers, never content."""
+    lines = []
+    for reason, n in account["rejected_reasons"].items():
+        where: dict[str, list[int]] = {}
+        for r in account["rejected_at"]:
+            if r["reason"] == reason:
+                where.setdefault(r["source"], []).append(r["record"])
+        listed = [f"{src} record{'s' if len(nums) > 1 else ''} {', '.join(map(str, nums[:8]))}"
+                  + (", …" if len(nums) > 8 else "") for src, nums in where.items()]
+        lines.append(f"{n} {REJECTED.get(reason, reason)}" + (f" ({'; '.join(listed)})" if listed else ""))
+    return lines
+
+
+def _emit_skipped(m: Model) -> None:
+    account = capture_account(m)
+    if account["complete"]:
+        return
+    only_unanswered = not account["rejected_reasons"].get("unreadable") and not account.get("unaccounted")
+    m.unknowns.append(Unknown(
+        "CAPTURE_ITEMS_SKIPPED", f"app:{m.name}",
+        [f"{account['rejected']} of {account['records']} records are not in the model", *describe_rejected(account)],
+        "what those requests would have shown",
+        "repeat those actions while capturing: a blocked or cancelled request records no answer" if only_unanswered
+        else "re-export the history; check the export for damage",
+    ))
+
+
+_GAP_WORDS = {"missing": "the capture does not hold {}", "unreadable": "{} could not be decoded",
+              "partial": "{} stops before its end"}
+
+
+def _emit_unread(m: Model, exchanges: list[Exchange]) -> None:
+    """Bodies the model could not read. Without this, a script saved without its text looks like a script that
+    names nothing, and an answer saved without its body looks like an empty one."""
+    read: set[str] = set()
+    unread: dict[str, tuple[str, Exchange]] = {}
+    capped: set[str] = set()
+    others: dict[str, dict[str, list[int]]] = {}
+    for ex in exchanges:
+        if is_probe(ex) or ex.beacon or not in_scope(ex.host, m.scope):
+            continue
+        gap = ex.body_gap.get("response", "")
+        sid = f"script:{ex.host}{ex.path_template}"
+        if sid in m.nodes and _is_js(ex):
+            if not gap and ex.status == 304:
+                gap = "cached"                           # the browser had it already: no text was sent
+            if gap:
+                unread.setdefault(sid, (gap, ex))
+            elif ex.scan_truncated:
+                capped.add(sid)
+            else:
+                read.add(sid)
+            continue
+        kind = {"route": "page", "endpoint": "API response"}.get(classify(ex))
+        if gap and kind:
+            others.setdefault(gap, {}).setdefault(kind, []).append(ex.index)
+        if ex.body_gap.get("request"):
+            others.setdefault(ex.body_gap["request"], {}).setdefault("request body", []).append(ex.index)
+
+    for sid in sorted(set(unread) | capped):
+        if sid in read:
+            continue                                     # another request did bring the whole script
+        gap, ex = unread.get(sid, ("", None))
+        if not gap or gap == "partial":
+            m.unknowns.append(Unknown(
+                "SCRIPT_PARTIALLY_SCANNED", sid,
+                [_GAP_WORDS["partial"].format("the script's text") if gap else "script body exceeded the scan cap"],
+                "endpoints referenced past the part that was read",
+                "capture the script again in full" if gap else "extract the bundle and scan it separately",
+            ))
+            continue
+        know = ("every request for it was answered 304 Not Modified, which carries no text" if gap == "cached"
+                else _GAP_WORDS[gap].format("the script's text"))
+        m.unknowns.append(Unknown(
+            "SCRIPT_NOT_READ", sid, [know],
+            "which endpoints, workers and source maps this script names",
+            "capture it again with the browser cache off" if gap == "cached"
+            else "export again with response bodies (a HAR saved with content), or capture the script again",
+        ))
+    if others:
+        know = []
+        for gap, kinds in sorted(others.items()):
+            what = " and ".join(f"{len(ids)} {k if len(ids) == 1 else 'request bodies' if k == 'request body' else k + 's'}"
+                                for k, ids in sorted(kinds.items()))
+            first = sorted(i for ids in kinds.values() for i in ids)[:5]
+            know.append(f"{_GAP_WORDS[gap].format('the body')}: {what} (ev_{', ev_'.join(map(str, first))}"
+                        + (", …" if sum(map(len, kinds.values())) > 5 else "") + ")")
+        m.unknowns.append(Unknown(
+            "BODIES_NOT_READ", f"app:{m.name}", know,
+            "the fields, links and forms those bodies hold; they are not known to be empty",
+            "export again with response bodies (a HAR saved with content)",
+        ))
+
+
 def _emit_unknowns(m: Model, exchanges: list[Exchange]) -> None:
     creds_seen = any(ex.credentials for ex in exchanges)
     if not m.roles and not creds_seen:
@@ -807,22 +1030,8 @@ def _emit_unknowns(m: Model, exchanges: list[Exchange]) -> None:
             "which user/role the traffic belongs to, so access cannot be compared",
             "re-ingest each account's capture with --role <name>",
         ))
-    if m.stats.get("skipped"):
-        m.unknowns.append(Unknown(
-            "CAPTURE_ITEMS_SKIPPED", f"app:{m.name}",
-            [f"{m.stats['skipped']} export item(s) could not be parsed"],
-            "what those requests contained",
-            "re-export the history; check for truncated or non-Burp XML",
-        ))
-    truncated = {f"script:{ex.host}{ex.path_template}" for ex in exchanges if ex.scan_truncated}
-    for sid in sorted(truncated):
-        if sid in m.nodes:
-            m.unknowns.append(Unknown(
-                "SCRIPT_PARTIALLY_SCANNED", sid,
-                ["script body exceeded the scan cap"],
-                "endpoints referenced past the cap",
-                "extract the bundle and scan it separately",
-            ))
+    _emit_skipped(m)
+    _emit_unread(m, exchanges)
     for node in m.nodes.values():
         if node.type != "endpoint":
             continue

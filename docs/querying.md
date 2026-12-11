@@ -10,6 +10,7 @@ APIs: 10 endpoints
   RUNTIME_ONLY 3
     static-only  * /api/admin/audit  ev_4
 
+searched: 17 requests from burp-history-sample.xml · scope example.com
 Source: Knowledge Graph · Model call: none
 ```
 
@@ -27,7 +28,17 @@ Every line cites the request behind it. `*` means the code names the path but no
 | `unknowns` | what the capture could not answer |
 | `entity-evidence <name>` | evidence ids behind any node |
 
-Also: `parameters`, `secrets` (masked), `privileged`, `errors`, `shape`. Anything else is refused: the answer comes from the model or the tool says it cannot. `proxy2model query shop help` lists them.
+Also: `parameters`, `secrets` (masked), `privileged`, `errors`, `shape`. A short sentence works too: `which endpoints returned errors`, `who calls /api/orders/101`. `proxy2model query shop help` lists them.
+
+Three outcomes are kept apart:
+
+| Outcome | Looks like |
+| --- | --- |
+| an answer | the facts, then `searched:` (what was read) and `limit:` (what this capture cannot show) |
+| nothing matched | `nothing matched: ...` or a count of 0, then `absence = a gap in observation, never a statement about the target` |
+| not supported | `cannot answer ...`, with the words it does not understand and the closest question it can answer |
+
+A question is answered only when every word in it is understood, so `missing rate limit on login` is refused instead of getting the list of unknowns. `q` does the same: an unknown field is an error, and a valid query with no matches says so. The Ask box in the report follows the same rules.
 
 ---
 
@@ -68,7 +79,7 @@ proxy2model graph shop --reach /api/checkout     # entry point -> ... -> the end
 ### `//` Analyst commands
 
 ```bash
-proxy2model gaps shop                               # unknowns ranked by value of resolving them
+proxy2model gaps shop                               # unknowns in order, each with why it is placed there
 proxy2model changes shop --against old/model.json   # drift by area, never "a bug"
 proxy2model builds shop                              # the builds kept in graph.db (label one with --label)
 proxy2model diff shop 3 7                            # new workflows, changed fingerprints, gone things
@@ -82,19 +93,27 @@ Every build is kept in `graph.db`. `diff` compares two of them (by default the l
 
 ```
 shop: build 1 (2026-11-02) → build 2 (2026-11-02)
-  1 new workflow(s) · 3 new · 4 changed · 7 gone · 4 removed workflow(s)
+  1 new workflow(s) · 0 new · 4 changed · 7 gone · 4 removed workflow(s)
 
 NEW WORKFLOWS (connected additions, one line each)
   ▸ route shop.example.com/admin  (4 things: 1 endpoint, 2 parameters)
       shop.example.com/admin → POST /api/admin/users → +2 parameters
 
 CHANGED
+  ~ GET /api/admin/audit  [endpoint]
+      named in code before, now walked in traffic (* /api/admin/audit → GET /api/admin/audit); code ev_4 in the older build; traffic ev_5
+      ev_5
   ~ GET /api/admin/users  [endpoint]
       statuses 403 → 200
       ev_3
+
+GONE (not in the newer capture, which does not show the app removed it; evidence is from the older build)
+  - script gtm.js  (2 things: 1 third party)  ev_17
 ```
 
-A new page, the script it loads, the endpoint that script names and its parameters are one line, not a dozen. The same build twice gives no drift. In BQL, `node.first_build` and `node.last_build` (also `first_seen`, `last_seen`) say when a thing first and last appeared. Set `PROXY2MODEL_KEEP_BUILDS=N` to keep only the newest N builds.
+A new page, the script it loads, the endpoint that script names and its parameters are one line, not a dozen. A path the code named that traffic then reached is one change, with the code and the request cited apart. Gone means not in the newer capture: an export that missed a page looks the same as a feature that was removed. The same capture built twice gives the same files and no drift. `changes` reports the same facts grouped by feature area.
+
+A build writes every file beside the old one and swaps them in only when all are ready, so stopping it (Ctrl-C, `kill`, a full disk) leaves the last good build. If it stops after `graph.db` took the new build but before the other files did, every command that reads the folder says so until the next build. Only one build at a time can write to a folder. In BQL, `node.first_build` and `node.last_build` (also `first_seen`, `last_seen`) say when a thing first and last appeared. Set `PROXY2MODEL_KEEP_BUILDS=N` to keep only the newest N builds.
 
 To build as you go, save each export into one folder and run `proxy2model watch FOLDER -w shop`. Every new export becomes a build named after its file, and the change from the last build prints. Works with Burp Community.
 

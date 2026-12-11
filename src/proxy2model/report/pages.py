@@ -318,7 +318,7 @@ function epTableHtml(){
   return `<div class="epscroll"><table class="dtable eptab"><thead><tr>${th("","")}${th("path","Endpoint")}${th("","Seen")}${th("status","Status")}${th("params","Params")}${th("","Credential")}${th("","Roles")}${th("requests","Requests")}${th("lead","To check")}${th("","")}</tr></thead><tbody>${
     rows.slice(0,600).map(e=>`<tr data-eprow="${esc(e.id)}" class="${EPV.sel===e.id?"sel":""}"><td>${methodm(e.method)}</td>
       <td><span class="mono">${esc(e.path)}</span>${e.privileged?' <span class="m w">admin</span>':""}${hosts?`<div class="dim mono sm">${esc(e.host||"")}</div>`:""}</td>
-      <td><span class="seen s-${seenOf(e)}">${esc((SEEN[e.state]||SEEN.RUNTIME_ONLY)[1])}</span></td><td>${statuses(e.statuses)}</td>
+      <td><span class="seen s-${seenOf(e)}">${e.path_named?"traffic, path in code":esc((SEEN[e.state]||SEEN.RUNTIME_ONLY)[1])}</span></td><td>${statuses(e.statuses)}</td>
       <td class="dim">${e.params.length||""}</td><td class="dim mono">${e.credentials.length?esc(e.credentials.join(", ")):e.requests?'<span title="No credential seen on any request">none seen</span>':""}</td>
       <td class="dim mono">${esc(e.roles.join(", "))}</td><td class="dim">${e.requests||""}</td><td>${sevb(LEAD_OF.get(e.id))}</td>
       <td><button class="rrbtn" data-epd="${esc(e.id)}">Details</button></td></tr>`).join("")

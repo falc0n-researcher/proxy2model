@@ -63,7 +63,8 @@ name for the model, the mode, a role, and whether to keep the login:
 - **keep the login** (`--keep-login`) keeps the browser profile in
   `~/.config/proxy2model/profiles/<app>[-<role>]`, so the next session starts signed in. It holds
   real cookies, outside the output folder; delete it to log out. Without it the profile is fresh
-  and deleted when you finish.
+  and deleted when you finish. If the session is killed before it can delete it, the next `browse` or
+  `crawl` does.
 
 Every tab, popup, frame and worker is recorded from its first request; nothing out of scope is
 recorded, and nothing is blocked. Images, fonts and stylesheets are not recorded. A WebSocket is
@@ -94,7 +95,7 @@ proxy2model admin.xml -w shop --role admin
 proxy2model cross-role shop --low user --high admin
 ```
 
-Rebuilding a role replaces only that role; a build without `--role`, or with `--fresh`, starts over.
+Rebuilding a role replaces only that role; a build without `--role`, or with `--fresh`, starts over. The first role build into an app that was built without roles replaces that untagged capture, and says so: build it again with `--role` to keep it. Earlier builds stay in `graph.db` either way.
 
 `cross-role` sorts every divergence into the authorization question it raises, each with the request
 that shows it and a safe next check:

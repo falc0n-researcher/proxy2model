@@ -165,6 +165,7 @@ def collect_dns(domain: str, host: str, timeout: float) -> dict:
                 errors.append(f"apex_{rtype}: {type(e).__name__}")
     if errors:
         records["error"] = "; ".join(errors[:4])
+        records["failed"] = [x.split(":")[0] for x in errors]      # which lookups have no answer, not an empty one
     return records
 
 
@@ -297,12 +298,15 @@ def fingerprint_tech(low_headers: dict, body: str) -> list[dict]:
 
 # ------------------------------------------------------- email security -----
 
-def collect_email_security(domain: str, dns_txt: list[str], timeout: float) -> dict:
+def collect_email_security(domain: str, dns_txt: list[str], timeout: float, txt_failed: bool = False) -> dict:
+    """A record not found is said only when the lookup answered; a lookup that failed leaves it unknown."""
     out: dict = {}
     try:
         spf = next((t for t in dns_txt if t.lower().startswith("v=spf1")), None)
         out["spf"] = spf
-        if spf and re.search(r"[~-]all", spf):
+        if txt_failed:
+            out["spf_note"] = "unknown: the TXT lookup failed"
+        elif spf and re.search(r"[~-]all", spf):
             out["spf_note"] = "restrictive all qualifier present"
         elif spf:
             out["spf_note"] = "no restrictive all qualifier (+all/?all is weak)"
@@ -478,7 +482,8 @@ def run(host: str, *, timeout: float = 6.0, want_ports: bool = False,
     res.http, body = collect_http(host, timeout)
     low = res.http.pop("_low_headers", {})
     res.technology = fingerprint_tech(low, body)
-    res.email_security = collect_email_security(domain, res.dns.get("TXT", []), timeout)
+    res.email_security = collect_email_security(domain, res.dns.get("TXT", []), timeout,
+                                                txt_failed="TXT" in res.dns.get("failed", []))
     if want_subdomains:
         res.subdomains = collect_subdomains(domain, timeout)
     res.registration = collect_registration(domain, timeout)
@@ -549,7 +554,10 @@ def render_text(r: OsintResult) -> str:
 
     L.append("Email security")
     line("SPF", r.email_security.get("spf_note", "—"))
-    line("DMARC", r.email_security.get("dmarc_policy") or r.email_security.get("dmarc_note", "—"))
+    line("DMARC", r.email_security.get("dmarc_policy") or r.email_security.get("dmarc_note")
+         or ("unknown: the lookup failed" if r.email_security.get("error") else "—"))
+    if r.email_security.get("error"):
+        line("error", r.email_security["error"])
     if r.email_security.get("dkim_selector_found"):
         line("DKIM", f"selector '{r.email_security['dkim_selector_found']}' found")
     L.append("")

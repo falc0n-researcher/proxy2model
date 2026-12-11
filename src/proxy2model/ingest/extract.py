@@ -9,8 +9,9 @@ the model. Each reference is a (method, host, path, kind) tuple:
   host    the host of an absolute URL, else None (relative to the page origin)
   path    templated the same way runtime paths are (`/users/{id}`), so a
           reference and a request for the same endpoint reconcile
-  kind    "call" (fetch/axios/XHR/verb call), "string" (bare API-looking
-          string literal) or "form" (an HTML <form action>)
+  kind    "fetch" (fetch/XHR: the browser resolves it against the page), "fetch_get" (the same, with no
+          options at all, so a GET), "call" (axios and other clients, which may prepend a base URL),
+          "string" (bare API-looking string literal) or "form" (an HTML <form action>)
 """
 
 from __future__ import annotations
@@ -54,6 +55,18 @@ _STATIC_EXT = re.compile(
     r"html?|js|mjs|json|txt|md)$", re.I)
 
 
+def url_host(parts) -> str | None:
+    """Lower-case host of a split URL, with its port when that is not the scheme's own (`h:8443`)."""
+    host = (parts.hostname or "").lower()
+    try:
+        port = parts.port
+    except ValueError:                       # `https://h:{param}/`: the port is a variable
+        port = None
+    if not host or port in (None, 80, 443):
+        return host or None
+    return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+
+
 def _normalize(raw: str) -> tuple[str | None, str] | None:
     """Split a raw literal into (host, templated path); None if not a path."""
     raw = raw.strip()
@@ -68,7 +81,7 @@ def _normalize(raw: str) -> tuple[str | None, str] | None:
             parts = urllib.parse.urlsplit(raw)
         except ValueError:                   # `https://[{x}]/…` in minified code is not a URL
             return None
-        host = (parts.hostname or "").lower() or None
+        host = url_host(parts)
         path = parts.path or "/"
     else:
         if not raw.startswith("/"):
@@ -107,7 +120,7 @@ def extract_js_refs(body: str) -> set[tuple[str | None, str | None, str, str]]:
     call_spans: list[tuple[int, int]] = []
 
     for m in _XHR_OPEN_RE.finditer(body):
-        _ref(m.group(1), m.group(3), "call", out)
+        _ref(m.group(1), m.group(3), "fetch", out)
         call_spans.append(m.span(3))
     for m in _VERB_CALL_RE.finditer(body):
         _ref(m.group(1), m.group(3), "call", out)
@@ -123,7 +136,10 @@ def extract_js_refs(body: str) -> set[tuple[str | None, str | None, str, str]]:
             if i != -1:
                 stop = min(stop, i)
         near = _METHOD_NEAR_RE.search(window[:stop])
-        _ref(near.group(1) if near else None, m.group(2), "call", out)
+        kind = "fetch" if m.group(0).startswith("fetch") else "call"
+        if kind == "fetch" and window.lstrip()[:1] == ")":
+            kind = "fetch_get"
+        _ref(near.group(1) if near else None, m.group(2), kind, out)
         call_spans.append(m.span(2))
 
     called = {s for s in call_spans}

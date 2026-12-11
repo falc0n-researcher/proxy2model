@@ -12,12 +12,11 @@ export (see live.py); nothing raw is written.
 
 from __future__ import annotations
 
-import base64
 import threading
 import time
 from xml.etree.ElementTree import Element
 
-from .browser import _Rec, CDP, WebSocket, rec_to_item
+from .browser import _Rec, CDP, WebSocket, rec_to_item, take_body
 
 # targets whose traffic is the app's: tabs, popups, out-of-process frames, workers
 _RECORDED = frozenset({"page", "iframe", "worker", "shared_worker", "service_worker"})
@@ -170,12 +169,6 @@ class Recorder(threading.Thread):
             self.sockets.pop(key, None)
 
     def _body(self, sid: str, rec: _Rec) -> None:
-        r = self._call("Network.getResponseBody", {"requestId": rec.id}, sid, 15)
-        body = r.get("body", "")
-        try:
-            rec.body = (base64.b64decode(body) if r.get("base64Encoded") else body.encode("utf-8", "replace"))
-        except ValueError:
-            rec.body = b""
-        rec.body = rec.body[: self.max_body]
+        take_body(rec, self._call("Network.getResponseBody", {"requestId": rec.id}, sid, 15), self.max_body)
         if rec.req.get("hasPostData") and rec.post is None:
             rec.post = self._call("Network.getRequestPostData", {"requestId": rec.id}, sid, 5).get("postData")

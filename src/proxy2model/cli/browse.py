@@ -9,7 +9,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import urllib.parse
@@ -18,11 +17,11 @@ import webbrowser
 from ..core.domains import registrable_domain
 from ..ingest import live as live_mod
 from ..ingest.browse import Recorder
-from ..ingest.browser import CDP, WebSocket, find_chrome, launch_chrome
+from ..ingest.browser import CDP, WebSocket, find_chrome, launch_chrome, throwaway_profile
 from ..ingest.crawl import CrawlConfig, in_scope
 from . import ui
-from .build import _write_outputs
-from .common import _clear_inputs, _init_key, _inputs_dir
+from .build import _claimed, _write_outputs
+from .common import _out_flag, _clear_inputs, _init_key, _inputs_dir
 
 
 def _ask(prompt: str, default: str = "") -> str:
@@ -126,8 +125,13 @@ def _open(ws_url: str, url: str) -> None:
 
 
 def cmd_browse(args) -> int:
-    if not _settings(args):
+    if not _settings(args):                 # the app's name may be asked for, so the folder is claimed after
         return 2
+    return _session(args)
+
+
+@_claimed
+def _session(args) -> int:
     chrome = find_chrome(args.chrome)
     if not chrome:
         print(ui.error("no Chrome, Chromium, Edge or Brave found; install one or pass --chrome PATH"), file=sys.stderr)
@@ -172,7 +176,7 @@ def cmd_browse(args) -> int:
         tmp = _profile_dir(args.webapp, args.role)
         os.makedirs(tmp, mode=0o700, exist_ok=True)
     else:
-        tmp = tempfile.mkdtemp(prefix="proxy2model-browser-")
+        tmp = throwaway_profile()
     extra = ["--window-size=1366,900"] + (["--ignore-certificate-errors"] if args.insecure else [])
     try:
         proc, ws_url = launch_chrome(chrome, tmp, extra, headless=args.headless)
@@ -239,14 +243,14 @@ def cmd_browse(args) -> int:
     args._model = None
     rc = _write_outputs(args, outdir, replace_build=state["build"])
     if rc == 0:
-        print(_visit_next(outdir, args.webapp))
+        print(_visit_next(outdir, args.webapp, more=_out_flag(args)))
         report_path = os.path.abspath(os.path.join(outdir, "report.html"))
         if args.open and sys.stdout.isatty() and os.path.exists(report_path):
             webbrowser.open("file://" + report_path)
     return rc
 
 
-def _visit_next(outdir: str, webapp: str, limit: int = 12) -> str:
+def _visit_next(outdir: str, webapp: str, limit: int = 12, more: str = "") -> str:
     """The endpoints the app's code names that this capture never reached: where to go next."""
     try:
         with open(os.path.join(outdir, "model.json"), encoding="utf-8") as f:
@@ -260,7 +264,7 @@ def _visit_next(outdir: str, webapp: str, limit: int = 12) -> str:
     lines = ["", ui.row("visit next", f"{len(todo)} endpoints the app's code names that you have not reached yet")]
     lines += [" " * 12 + t for t in todo[:limit]]
     if len(todo) > limit:
-        lines.append(" " * 12 + ui.style(f"+{len(todo) - limit} more: proxy2model query {webapp} reconcile", "dim"))
+        lines.append(" " * 12 + ui.style(f"+{len(todo) - limit} more: proxy2model query {webapp} reconcile{more}", "dim"))
     return "\n".join(lines)
 
 

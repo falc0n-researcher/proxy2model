@@ -31,13 +31,15 @@ import zlib
 from dataclasses import dataclass, field
 from xml.etree.ElementTree import iterparse
 
+from .htmlfacts import html_facts
 from .infer import param_types, value_type
-from .extract import MAX_SCAN_BYTES, extract_html_refs, extract_js_refs, extract_script_assets
+from .extract import MAX_SCAN_BYTES, extract_html_refs, extract_js_refs, extract_script_assets, url_host
 from ..core.stack import detect as detect_stack
 from .redact import (
     REDACTED,
     SecretFingerprint,
     classify_segment,
+    mask_name,
     redact_body,
     redact_headers,
     redact_named,
@@ -51,6 +53,18 @@ BODY_KEEP = 20000
 CODE_KEEP = 40000           # a script the report shows beautified: keep more of it
 
 _SESSION_COOKIE_HINTS = ("sess", "sid", "auth", "token", "jwt", "remember", "login", "user")
+# Analytics, ads and consent cookies: names that can look like a session (_hjSessionUser_..., _uetsid) but
+# identify a browser to a vendor, not an account.
+_TRACKING_COOKIE = re.compile(
+    r"^(?:_ga|_gid|_gat|_gcl_|_gac_|__utm|_hj|_fbp|_fbc|_uet|_clck|_clsk|ajs_|amplitude|amp_|mp_|_mkto_trk|"
+    r"hubspotutk|__hs|__hssc|__hssrc|__hstc|_pk_|_pk_id|_pk_ses|intercom-|_tt_|_ttp|_pin_|_scid|_sctr|_rdt_|"
+    r"li_fat_id|li_sugr|_dc_gtm|optanon|OptanonConsent|eupubconsent|cookieconsent|CookieConsent|"
+    r"_vwo|_vis_opt|_hp2_|_lr_|_fs_|fs_uid|_zitok|__cf_bm|_cfuvid|__adroll|__ar_v4|_ce\.|cebs|_biz_|"
+    r"visitor_id|ln_or|_an_uid|_ym_|yandexuid|_dd_s|rl_|_parsely|__qca|__gads|__gpi|IDE$|DSID$|NID$|1P_JAR$|"
+    r"MUID$|MR$|CLID$|ANONCHK$|SM$|bcookie$|bscookie$|lidc$|AnalyticsSyncHistory$|UserMatchHistory$|test_cookie$|"
+    r"utm_(?:source|medium|campaign|term|content)$)",
+    re.I,
+)
 _CREDENTIAL_HEADER_HINTS = ("api-key", "apikey", "auth-token", "access-token", "x-token")
 _TECH_HEADERS = ("server", "x-powered-by", "x-aspnet-version", "x-aspnetmvc-version",
                  "x-generator", "x-runtime", "x-framework")
@@ -101,8 +115,12 @@ class Exchange:
     tech: list[tuple[str, str]] = field(default_factory=list)
     js_refs: list[tuple] = field(default_factory=list)
     js_assets: list[tuple] = field(default_factory=list)      # source maps, workers a script names
+    page: dict | None = None  # an HTML page's title, links and forms, read from the whole page (ingest/htmlfacts.py)
     stack: list[tuple] = field(default_factory=list)          # (name, category, how, version) the response shows
     scan_truncated: bool = False
+    # why a body is not here to read, per side: {"response": "missing" | "unreadable" | "partial"}. Empty when the
+    # capture holds it, a genuinely empty body included
+    body_gap: dict[str, str] = field(default_factory=dict)
     gql_ops: list[str] = field(default_factory=list)
     preflight: bool = False
     # (location, name, type) read from the raw values before masking: labels only
@@ -111,6 +129,8 @@ class Exchange:
     resp_fields: list[tuple] = field(default_factory=list)
     # a bot-detection or challenge vendor's own traffic (see _bot_beacon): evidence, not the app's API
     beacon: str = ""
+    # when the request was made, as the capture recorded it (ISO 8601; a Burp time has no offset)
+    ts: str | None = None
     # a fully redacted view of the exchange, for the report's request/response
     # panes: request line, headers and body all masked; values never present.
     # kept compressed (see ev_pack); `ev` reads and writes it as a dict
@@ -147,12 +167,13 @@ class Exchange:
             "cookie_names": self.cookie_names, "set_cookies": self.set_cookies,
             "credentials": self.credentials, "tech": [list(t) for t in self.tech],
             "js_refs": [list(r) for r in self.js_refs],
-            "js_assets": [list(r) for r in self.js_assets],
+            "js_assets": [list(r) for r in self.js_assets], "page": self.page,
             "stack": [list(r) for r in self.stack],
-            "scan_truncated": self.scan_truncated, "gql_ops": self.gql_ops,
+            "scan_truncated": self.scan_truncated, "body_gap": self.body_gap, "gql_ops": self.gql_ops,
             "preflight": self.preflight, "ev": self.ev,
             "param_types": [list(t) for t in self.param_types],
             "resp_fields": [list(t) for t in self.resp_fields], "beacon": self.beacon,
+            "ts": self.ts,
         }
 
     @classmethod
@@ -165,15 +186,15 @@ class Exchange:
             body_params=[(n, "") for n in r.get("body_params", [])],
             secrets=[SecretFingerprint(s["kind"], s["hmac_12"], s["length"], s["entropy"])
                      for s in r.get("secrets", [])],
-            source=r.get("source", ""), item=r.get("item", -1),
+            source=r.get("source", ""), item=r.get("item", -1), ts=r.get("ts"),
             referer_host=r.get("referer_host"), referer_path=r.get("referer_path"),
             cookie_names=r.get("cookie_names", []), set_cookies=r.get("set_cookies", []),
             credentials=r.get("credentials", []),
             tech=[tuple(t) for t in r.get("tech", [])],
             js_refs=[tuple(x) for x in r.get("js_refs", [])],
-            js_assets=[tuple(x) for x in r.get("js_assets", [])],
+            js_assets=[tuple(x) for x in r.get("js_assets", [])], page=r.get("page"),
             stack=[tuple(x) for x in r.get("stack", [])],
-            scan_truncated=r.get("scan_truncated", False),
+            scan_truncated=r.get("scan_truncated", False), body_gap=r.get("body_gap") or {},
             gql_ops=r.get("gql_ops", []), preflight=r.get("preflight", False),
             param_types=[tuple(t) for t in r.get("param_types", [])],
             resp_fields=[tuple(t) for t in r.get("resp_fields", [])], beacon=r.get("beacon", ""),
@@ -198,6 +219,15 @@ def _b64(text: str | None, is_b64: bool) -> bytes:
         except Exception:
             return text.encode("utf-8", "replace")
     return text.encode("utf-8", "replace")
+
+
+_B64_OK = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/= \t\r\n"
+
+
+def _b64_damaged(text: str | None) -> bool:
+    """Whether base64 holds characters it cannot. `b64decode` drops them and returns shifted bytes, no error."""
+    t = (text or "").encode("utf-8", "replace")
+    return bool(t.translate(None, _B64_OK)) or b"=" in t.rstrip(b"= \t\r\n")
 
 
 # Cap decompressed size so a crafted export can't act as a decompression bomb.
@@ -225,37 +255,47 @@ def _dechunk(body: bytes) -> bytes:
         return body
 
 
-def _decompress(body: bytes, encoding: str) -> tuple[bytes, bool]:
-    """Decompress a body, bounded. Returns (body, handled) — handled is False
-    when the content-encoding is one we cannot decode (br/zstd without the
-    optional library), so callers can flag the blind spot instead of silently
-    scanning compressed bytes."""
+def _decompress(body: bytes, encoding: str) -> tuple[bytes, str]:
+    """Decompress a body, bounded. Returns (body, gap): gap is "" when the whole body is there, "partial" when it
+    stops early (or at the bound), "unreadable" when it cannot be decoded (damaged, or br/zstd without the
+    optional library), so callers can say so instead of silently scanning compressed bytes."""
     enc = ",".join(t.strip() for t in encoding.lower().split(","))
+
+    def inflate(wbits: int) -> tuple[bytes, str]:
+        d = zlib.decompressobj(wbits)
+        return d.decompress(body, _MAX_DECOMPRESS), "" if d.eof else "partial"
+
     try:
         if body[:2] == b"\x1f\x8b":
-            d = zlib.decompressobj(16 + zlib.MAX_WBITS)
-            return d.decompress(body, _MAX_DECOMPRESS), True
+            return inflate(16 + zlib.MAX_WBITS)
+        if not body:
+            return body, ""
         if "deflate" in enc:
             try:
-                return zlib.decompressobj().decompress(body, _MAX_DECOMPRESS), True
+                return inflate(zlib.MAX_WBITS)
             except zlib.error:
-                return zlib.decompressobj(-zlib.MAX_WBITS).decompress(body, _MAX_DECOMPRESS), True
+                return inflate(-zlib.MAX_WBITS)
         if "br" in enc.split(","):
-            try:
-                import brotli  # type: ignore
-                return brotli.decompress(body)[:_MAX_DECOMPRESS], True
-            except ImportError:
-                return body, not body
+            import brotli  # type: ignore
+            return brotli.decompress(body)[:_MAX_DECOMPRESS], ""
         if "zstd" in enc:
-            try:
-                import zstandard  # type: ignore
-                return zstandard.ZstdDecompressor().decompress(
-                    body, max_output_size=_MAX_DECOMPRESS), True
-            except ImportError:
-                return body, not body
+            import zstandard  # type: ignore
+            return zstandard.ZstdDecompressor().decompress(body, max_output_size=_MAX_DECOMPRESS), ""
     except Exception:
-        return body, True
-    return body, True
+        # some exports keep the header on a body they already decoded: text is text
+        try:
+            body.decode("utf-8")
+        except UnicodeDecodeError:
+            return body, "unreadable"
+    return body, ""
+
+
+def _short_body(method: str, status: int | None, headers, body: bytes) -> str:
+    """"missing" or "partial" when a raw message holds less body than its Content-Length says, else ""."""
+    if method == "HEAD" or status in (204, 304) or _header(headers, "content-encoding"):
+        return ""
+    declared = _int(_header(headers, "content-length"), 0)
+    return "" if len(body) >= declared else "partial" if body else "missing"
 
 
 def _split_http(raw: bytes) -> tuple[str, bytes]:
@@ -291,13 +331,13 @@ def _parse_query(path: str) -> list[tuple[str, str]]:
     if "?" not in path:
         return []
     q = path.split("?", 1)[1].split("#", 1)[0]
-    return [(k, v) for k, v in urllib.parse.parse_qsl(q, keep_blank_values=True)]
+    return [(mask_name(k), v) for k, v in urllib.parse.parse_qsl(q, keep_blank_values=True)]
 
 
 def _parse_body_params(body: str, content_type: str) -> list[tuple[str, str]]:
     ct = content_type.lower()
     if "application/x-www-form-urlencoded" in ct:
-        return [(k, v) for k, v in urllib.parse.parse_qsl(body, keep_blank_values=True)]
+        return [(mask_name(k), v) for k, v in urllib.parse.parse_qsl(body, keep_blank_values=True)]
     if "json" in ct:
         try:
             data = json.loads(body)
@@ -325,7 +365,10 @@ def _parse_body_params(body: str, content_type: str) -> list[tuple[str, str]]:
     return []
 
 
-_GQL_OP_RE = re.compile(r"^\s*(query|mutation|subscription)\s+([A-Za-z_][A-Za-z0-9_]*)")
+# the operation may follow fragments, and need not have a name: `{ me { id } }`, `mutation { logout }`
+_GQL_OP_RE = re.compile(r"(?:^|\})\s*(query|mutation|subscription)\b\s*([A-Za-z_][A-Za-z0-9_]*)?")
+_GQL_COMMENT = re.compile(r"#[^\n]*")
+UNNAMED_OP = re.compile(r"^\(unnamed (query|mutation|subscription|persisted query)\)$")
 
 
 # Bot-detection and challenge vendors post their sensor data to the app's own host, often on a
@@ -384,21 +427,33 @@ def _resp_fields(body: bytes, content_type: str) -> list[tuple[str, str]]:
     return sorted(out.items())
 
 
-def _gql_ops(path_template: str, body: str, ct: str) -> list[str]:
+def _gql_ops(path_template: str, body: str, ct: str, query_params=()) -> list[str]:
+    """GraphQL operations a request sends: their names, or `(unnamed query)` for one without a name."""
     if "graphql" not in path_template.lower() and "gql" not in path_template.lower():
         return []
     try:
         data = json.loads(body) if body and "json" in ct.lower() else None
     except Exception:
         data = None
+    if data is None:
+        data = dict(query_params)                     # GET /graphql?query=…
+        if "graphql" in ct.lower() and body:
+            data["query"] = body
     ops: list[str] = []
     for obj in (data if isinstance(data, list) else [data]):
         if not isinstance(obj, dict):
             continue
         name = obj.get("operationName")
-        if not name and isinstance(obj.get("query"), str):
-            m = _GQL_OP_RE.match(obj["query"])
+        if not name and isinstance(obj.get("query"), str) and obj["query"].strip():
+            text = _GQL_COMMENT.sub("", obj["query"])
+            m = None if text.lstrip().startswith("{") else _GQL_OP_RE.search(text)
             name = m.group(2) if m else None
+            if not name and (m or text.lstrip().startswith("{")):
+                ops.append(f"(unnamed {m.group(1) if m else 'query'})")
+                continue
+        elif not name and ("extensions" in obj and "persistedQuery" in str(obj["extensions"])):
+            ops.append("(unnamed persisted query)")
+            continue
         if isinstance(name, str) and re.match(r"^[A-Za-z_][A-Za-z0-9_]{0,80}$", name):
             ops.append(name)
     return ops
@@ -415,7 +470,7 @@ def _credentials(req_headers, cookie_names, query_params) -> list[str]:
         if low != "authorization" and any(h in low for h in _CREDENTIAL_HEADER_HINTS):
             creds.append(f"header:{low}")
     for c in cookie_names:
-        if any(h in c.lower() for h in _SESSION_COOKIE_HINTS):
+        if not _TRACKING_COOKIE.match(c) and any(h in c.lower() for h in _SESSION_COOKIE_HINTS):
             creds.append(f"cookie:{c}")
     for k, _ in query_params:
         low = k.lower()
@@ -498,7 +553,7 @@ def _referer(req_headers) -> tuple[str | None, str | None]:
         parts = urllib.parse.urlsplit(ref)
     except ValueError:
         return None, None
-    host = (parts.hostname or "").lower() or None
+    host = url_host(parts)
     if not host:
         return None, None
     path = (parts.path or "/") + ("?" + parts.query if parts.query else "")
@@ -570,13 +625,59 @@ def _check_no_entities(path: str) -> None:
             tail = (tail + text)[-8:]
 
 
+class Rejected(ValueError):
+    """A record that does not become an exchange. The reason is one of REJECTED."""
+
+
+# why a record was not modeled: each is counted, and located by its record number, never by its content
+REJECTED = {
+    "no_response": "never got a response",
+    "not_http": "not an HTTP request (a data: or blob: URL)",
+    "unreadable": "could not be read",
+}
+REJECTED_LISTED = 50         # record numbers kept per build; the counts are always complete
+
+
+def _reject(stats: dict, reason: str, source: str = "", item_no: int | None = None) -> None:
+    stats["skipped"] += 1
+    by = stats.setdefault("rejected", {})
+    by[reason] = by.get(reason, 0) + 1
+    at = stats.setdefault("rejected_at", [])
+    if item_no is not None and len(at) < REJECTED_LISTED:
+        at.append({"source": source, "record": item_no + 1, "reason": reason})
+
+
+def add_stats(total: dict, more: dict) -> None:
+    """Add one input's counts to the totals: what was read, what was set aside, and why."""
+    for k in ("items", "parsed", "skipped", "filtered"):
+        if k in more or k in total:
+            total[k] = total.get(k, 0) + more.get(k, 0)
+    for reason, n in (more.get("rejected") or {}).items():
+        by = total.setdefault("rejected", {})
+        by[reason] = by.get(reason, 0) + n
+    if more.get("rejected_at"):
+        total["rejected_at"] = (total.get("rejected_at", []) + more["rejected_at"])[:REJECTED_LISTED]
+
+
+def _try_item(make, idx: int, role, known, collect) -> tuple["Exchange | None", str]:
+    """(exchange, "") or (None, why). `make` returns the <item>, or raises Rejected with the reason."""
+    try:
+        ex = _parse_item(make(), idx, role, known, collect)
+        return ex, "" if ex is not None else "unreadable"
+    except Rejected as e:
+        return None, str(e)
+    except Exception:
+        return None, "unreadable"
+
+
 def parse_items(path: str, role: str | None = None, stats: dict | None = None,
                 skip_tools: tuple = (), only_tools: tuple = ()):
     """Yield redacted Exchange objects from a Burp export. Streaming.
 
     Takes a Burp "Save items" XML, a Logger++ CSV, a HAR or a Caido JSON/CSV export (chosen
     by the file extension and its first bytes). If `stats` is given it is filled with
-    items/parsed/skipped counts. `skip_tools` / `only_tools` filter a Logger++ CSV by its
+    items/parsed/skipped counts, and `rejected` / `rejected_at` say why and which when a
+    record is skipped. `skip_tools` / `only_tools` filter a Logger++ CSV by its
     Tool column, and a Caido export by its source.
     """
     if stats is None:
@@ -620,16 +721,14 @@ def _parse_path(path, role, stats, skip_tools, only_tools, known, collect):
             continue
         stats["items"] += 1
         try:
-            ex = _parse_item(elem, idx, role, known, collect)
+            ex, why = _try_item(lambda: elem, idx, role, known, collect)
             if ex is None:
-                stats["skipped"] += 1
+                _reject(stats, why, source, item_no)
             else:
                 ex.source, ex.item = source, item_no
                 idx += 1
                 stats["parsed"] += 1
                 yield ex
-        except Exception:
-            stats["skipped"] += 1
         finally:
             item_no += 1
             elem.clear()
@@ -714,7 +813,8 @@ def _parse_logger_csv(path, role, stats, skip_tools, only_tools, known=None, col
             stats["filtered"] = stats.get("filtered", 0) + 1
             continue
         stats["items"] += 1
-        try:
+
+        def make(row=row):
             item = Element("item")
             qs = (row.get("Query") or "").strip()
             p = (row.get("Path") or "").strip()
@@ -732,12 +832,12 @@ def _parse_logger_csv(path, role, stats, skip_tools, only_tools, known=None, col
                 SubElement(item, tag.lower(), {"base64": b64}).text = text
             # a response that stops at the spreadsheet cell limit and never recovered is cut short
             if not row.get("_spilled") and _CELL_LIMIT <= len(row.get("Response") or "") < 32768:
-                SubElement(item, "truncated").text = "1"
-            ex = _parse_item(item, idx, role, known, collect)
-        except Exception:
-            ex = None
+                SubElement(item, "response_gap").text = "partial"
+            return item
+
+        ex, why = _try_item(make, idx, role, known, collect)
         if ex is None:
-            stats["skipped"] += 1
+            _reject(stats, why, source, item_no)
             continue
         ex.source, ex.item = source, item_no
         idx += 1
@@ -771,6 +871,27 @@ def _har_headers(headers) -> list[tuple[str, str]]:
     return out
 
 
+def _har_body(content: dict, method: str, status: int, wire_size: int) -> tuple[bytes, str]:
+    """(body, gap) of a HAR response. A HAR saved without content, or whose tool could not keep a body, leaves
+    `text` out and still declares its size: that body is missing, not empty."""
+    text = content.get("text")
+    size = _int(str(content.get("size", "")), -1)
+    if not text:
+        if size < 0:
+            size = wire_size                         # -1: the tool did not know
+        if size > 0 and method != "HEAD":
+            return b"", "missing"
+        bodiless = method == "HEAD" or status < 200 or 300 <= status < 400 or status == 204
+        return b"", "missing" if text is None and size < 0 and not bodiless else ""
+    if content.get("encoding") == "base64":
+        return (b"", "unreadable") if _b64_damaged(str(text)) else (_b64(str(text), True), "")
+    body = str(text).encode("utf-8", "replace")
+    # a tool with a size limit cuts the text. Sizes are approximate (a dropped BOM, a legacy charset), so only a
+    # clear shortfall counts
+    cut = size > 0 and len(body) + 16 < size * 0.95 and "utf-16" not in str(content.get("mimeType") or "").lower()
+    return body, "partial" if cut else ""
+
+
 def _har_item(entry: dict):
     """One HAR entry as the <item> element the rest of the parser reads."""
     from xml.etree.ElementTree import Element, SubElement
@@ -782,8 +903,12 @@ def _har_item(entry: dict):
     port = u.port or (443 if scheme == "https" else 80)
     path = (u.path or "/") + ("?" + u.query if u.query else "")
     status = int(rs.get("status") or 0)
-    if not host or not status:
-        return None                                                   # a request that never got a response
+    if u.scheme and scheme not in ("http", "https", "ws", "wss"):
+        raise Rejected("not_http")
+    if not host:
+        raise Rejected("unreadable")
+    if not status:
+        raise Rejected("no_response")                                 # blocked, cancelled or failed
     method = str(rq.get("method") or "GET").upper()
     ver = str(rq.get("httpVersion") or "HTTP/1.1")
     ver = ver if ver.upper().startswith("HTTP/") and "." in ver else "HTTP/1.1"
@@ -801,16 +926,8 @@ def _har_item(entry: dict):
 
     content = rs.get("content") or {}
     rs_headers = [(k, v) for k, v in _har_headers(rs.get("headers")) if k.lower() not in _HAR_DROP]
-    text = content.get("text")
-    if text is None:
-        rs_body = b""
-    elif content.get("encoding") == "base64":
-        try:
-            rs_body = base64.b64decode(text)
-        except Exception:
-            rs_body = b""
-    else:
-        rs_body = str(text).encode("utf-8", "replace")
+    rs_body, rs_gap = _har_body(content, method, status, _int(str(rs.get("bodySize", "")), -1))
+    rq_gap = "missing" if not body_text and method not in ("GET", "HEAD") and _int(str(rq.get("bodySize", "")), 0) > 0 else ""
     raw_rs = f"HTTP/1.1 {status} {rs.get('statusText') or ''}\r\n".encode("latin-1", "replace")
     raw_rs += "".join(f"{k}: {v}\r\n" for k, v in rs_headers).encode("latin-1", "replace") + b"\r\n" + rs_body
 
@@ -818,8 +935,13 @@ def _har_item(entry: dict):
     for tag, val in (("method", method), ("host", host), ("port", str(port)), ("protocol", scheme), ("path", path),
                      ("status", str(status)), ("mimetype", str(content.get("mimeType") or ""))):
         SubElement(item, tag).text = val
+    if entry.get("startedDateTime"):
+        SubElement(item, "time").text = str(entry["startedDateTime"])
     SubElement(item, "request", {"base64": "true"}).text = base64.b64encode(raw_rq).decode()
     SubElement(item, "response", {"base64": "true"}).text = base64.b64encode(raw_rs).decode()
+    for tag, gap in (("request_gap", rq_gap), ("response_gap", rs_gap)):
+        if gap:
+            SubElement(item, tag).text = gap
     return item
 
 
@@ -959,13 +1081,9 @@ def _har_exchanges(entries, source, role, stats, known=None, collect=False):
             raise ValueError(str(e) if str(e).startswith("not a HAR") else f"not a HAR file (not valid JSON: {e})")
         item_no += 1
         stats["items"] += 1
-        try:
-            item = _har_item(entry) if isinstance(entry, dict) else None
-            ex = _parse_item(item, idx, role, known, collect) if item is not None else None
-        except Exception:
-            ex = None
+        ex, why = _try_item(lambda: _har_item(entry), idx, role, known, collect)
         if ex is None:
-            stats["skipped"] += 1
+            _reject(stats, why, source, item_no)
             continue
         ex.source, ex.item = source, item_no
         idx += 1
@@ -1015,8 +1133,10 @@ def _caido_item(rec: dict):
     raw_rq, raw_rs = str(rec.get("raw") or "").strip(), str(rs.get("raw") or "").strip()
     host = str(rec.get("host") or "").strip().lower()
     status = _int(str(rs.get("status_code") or "").strip(), 0)
-    if not host or not raw_rq or not raw_rs or not status:
-        return None                                                   # a request that never got a response
+    if not host or not raw_rq:
+        raise Rejected("unreadable")
+    if not raw_rs or not status:
+        raise Rejected("no_response")
     tls = _truthy(rec.get("is_tls"))
     path = str(rec.get("path") or "/").strip() or "/"
     query = str(rec.get("query") or "").strip().lstrip("?")
@@ -1067,7 +1187,7 @@ def _parse_caido(path, role, stats, skip_tools, only_tools, csv_header=None, kno
     for item_no, rec in enumerate(_caido_records(path, csv_header)):
         if not isinstance(rec, dict):
             stats["items"] += 1
-            stats["skipped"] += 1
+            _reject(stats, "unreadable", source, item_no)
             continue
         tool = str(rec.get("source") or "").strip() or "?"
         tools[tool] = tools.get(tool, 0) + 1
@@ -1075,13 +1195,9 @@ def _parse_caido(path, role, stats, skip_tools, only_tools, csv_header=None, kno
             stats["filtered"] = stats.get("filtered", 0) + 1
             continue
         stats["items"] += 1
-        try:
-            item = _caido_item(rec)
-            ex = _parse_item(item, idx, role, known, collect) if item is not None else None
-        except Exception:
-            ex = None
+        ex, why = _try_item(lambda: _caido_item(rec), idx, role, known, collect)
         if ex is None:
-            stats["skipped"] += 1
+            _reject(stats, why, source, item_no)
             continue
         ex.source, ex.item = source, item_no
         idx += 1
@@ -1113,12 +1229,9 @@ def parse_elements(items, source: str, role: str | None = None, stats: dict | No
     idx = 1                  # evidence ids start at 1
     for item_no, elem in enumerate(items):
         stats["items"] += 1
-        try:
-            ex = _parse_item(elem, idx, role, known)
-        except Exception:
-            ex = None
+        ex, why = _try_item(lambda: elem, idx, role, known, False)
         if ex is None:
-            stats["skipped"] += 1
+            _reject(stats, why)                  # no record number: these never were in a file
             continue
         ex.source, ex.item = source, item_no
         idx += 1
@@ -1129,6 +1242,27 @@ def parse_elements(items, source: str, role: str | None = None, stats: dict | No
 def _int(text: str | None, default=None):
     t = (text or "").strip()
     return int(t) if t.isdigit() else default
+
+
+_TS_ISO = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$")
+
+
+def _ts(text: str | None) -> str | None:
+    """A capture time as ISO 8601. HAR times already are; Burp writes `Thu Oct 01 02:32:04 IST 2026`, whose
+    zone name is ambiguous (IST is India and Ireland), so it becomes the wall-clock time with no offset."""
+    t = (text or "").strip()
+    if not t:
+        return None
+    if _TS_ISO.match(t):
+        return t
+    parts = t.split()
+    if len(parts) == 6:
+        try:
+            import datetime as _dt
+            return _dt.datetime.strptime(" ".join(parts[:4] + parts[5:]), "%a %b %d %H:%M:%S %Y").isoformat()
+        except ValueError:
+            return None
+    return None
 
 
 def _parse_item(elem, idx: int, role: str | None, known: set | None = None, collect: bool = False) -> Exchange | None:
@@ -1172,8 +1306,22 @@ def _parse_item(elem, idx: int, role: str | None, known: set | None = None, coll
         req_body_b = _dechunk(req_body_b)
     if "chunked" in _header(resp_headers, "transfer-encoding").lower():
         resp_body_b = _dechunk(resp_body_b)
-    req_body_b, _req_dec_ok = _decompress(req_body_b, _header(req_headers, "content-encoding"))
-    resp_body_b, resp_dec_ok = _decompress(resp_body_b, _header(resp_headers, "content-encoding"))
+    req_short = _short_body(method, None, req_headers, req_body_b)
+    resp_short = _short_body(method, status, resp_headers, resp_body_b)
+    req_body_b, req_dec = _decompress(req_body_b, _header(req_headers, "content-encoding"))
+    resp_body_b, resp_dec = _decompress(resp_body_b, _header(resp_headers, "content-encoding"))
+    body_gap = {}
+    for side, el, raw, short, dec in (("request", req_el, req_raw, req_short, req_dec),
+                                      ("response", resp_el, resp_raw, resp_short, resp_dec)):
+        damaged = el is not None and el.get("base64") == "true" and _b64_damaged(el.text)
+        absent = side == "response" and not raw           # the export has the request and no response at all
+        gap = _text(elem.find(side + "_gap")) or ("unreadable" if damaged else "missing" if absent else dec or short)
+        if gap:
+            body_gap[side] = gap
+    if body_gap.get("request") == "unreadable":           # bytes that mean nothing: not scanned, not kept
+        req_body_b = b""
+    if body_gap.get("response") == "unreadable":
+        resp_body_b = b""
     req_ct = _header(req_headers, "content-type")
     resp_ct = _header(resp_headers, "content-type")
     req_body_text = req_body_b.decode("utf-8", "replace")
@@ -1207,9 +1355,9 @@ def _parse_item(elem, idx: int, role: str | None, known: set | None = None, coll
     body_params_r, s4 = redact_params(raw_body_params)
     query_r = [(k, scrub(v)) for k, v in query_r]
     body_params_r = [(k, scrub(v)) for k, v in body_params_r]
-    req_body_r, s5 = redact_body(req_body_text[:BODY_KEEP])
-    req_body_r = scrub(req_body_r)
-    gql_ops = _gql_ops(ptemplate, req_body_r, req_ct)
+    req_body_r, s5 = redact_body(req_body_text[:BODY_KEEP * 5])      # masked before it is cut, so no secret is cut in half
+    req_body_r = scrub(req_body_r)[:BODY_KEEP]
+    gql_ops = _gql_ops(ptemplate, req_body_r, req_ct, query_r)
     tech_r = []
     for k, v in tech:
         masked, s7 = redact_body(v)
@@ -1219,12 +1367,11 @@ def _parse_item(elem, idx: int, role: str | None, known: set | None = None, coll
     # the whole response body is scanned (secrets + references), up to a cap
     is_js = _is_js_response(mime, ptemplate, resp_ct)
     is_html = _is_html_response(mime, resp_ct)
-    # an undecodable content-encoding (e.g. brotli without the library) means
-    # the body could not be scanned — flag it so the model can say so
-    scan_truncated = (is_js or is_html) and (not resp_dec_ok or elem.find("truncated") is not None)
+    scan_truncated = (is_js or is_html) and body_gap.get("response") == "partial"
     js_refs: set = set()
     js_assets: set = set()
     stack_text = ""
+    page = None
     if is_js or is_html:
         scan_b = resp_body_b
         if len(scan_b) > MAX_SCAN_BYTES:
@@ -1237,6 +1384,8 @@ def _parse_item(elem, idx: int, role: str | None, known: set | None = None, coll
             js_assets = extract_script_assets(resp_full_r, host, ptemplate, hdr_map)
         resp_body_r = resp_full_r[:CODE_KEEP if is_js else BODY_KEEP]
         stack_text = resp_full_r
+        if is_html:
+            page = html_facts(resp_full_r, f"{protocol}://{host}{red_path}", host, ptemplate)
     else:
         resp_body_r, s6 = redact_body(resp_body_b[:BODY_KEEP * 5].decode("utf-8", "replace"))
         resp_body_r = scrub(resp_body_r)[:BODY_KEEP]
@@ -1253,21 +1402,24 @@ def _parse_item(elem, idx: int, role: str | None, known: set | None = None, coll
     # and both bodies are already masked. No raw value is present.
     _ver = req_start.split(" ")[-1] if req_start.count(" ") >= 2 else "HTTP/1.1"
     _EV_BODY = CODE_KEEP if is_js else BODY_KEEP if is_html else 6000      # scripts and pages show in full in the report
-    _hdr = lambda hs: [[k, redact_named(v)] for k, v in hs]   # scrub URLs in header values
+    _hdr = lambda hs: [[k, v if k.lower() in ("etag", "if-none-match", "if-match") else redact_named(v)]
+                       for k, v in hs]   # scrub URLs in header values; an entity tag names a version, not a person
     ev = {
         "request": {
             "line": redact_named(f"{method} {red_path} {_ver}".strip()),
             "headers": _hdr(req_headers_r),
-            "body": redact_named(req_body_r[:6000]),
+            "body": redact_named(req_body_r[:12000])[:6000],
             "truncated": len(req_body_r) > 6000,
         },
         "response": {
             "line": (resp_start or (f"HTTP/1.1 {status}" if status is not None else "")).strip(),
             "headers": _hdr(resp_headers_r),
-            "body": redact_named(resp_body_r[:_EV_BODY]),
+            "body": redact_named(resp_body_r[:_EV_BODY * 2])[:_EV_BODY],
             "truncated": len(resp_body_r) > _EV_BODY or scan_truncated,
         },
     }
+    for side, gap in body_gap.items():
+        ev[side]["gap"] = gap
 
     return Exchange(
         index=idx,
@@ -1295,12 +1447,15 @@ def _parse_item(elem, idx: int, role: str | None, known: set | None = None, coll
         tech=tech_r,
         js_refs=sorted(js_refs, key=lambda r: (r[2], r[0] or "", r[1] or "", r[3])),
         js_assets=sorted(js_assets),
+        page=page,
         stack=stack,
         scan_truncated=scan_truncated,
+        body_gap=body_gap,
         gql_ops=gql_ops,
         preflight=preflight,
         param_types=ptypes,
         resp_fields=resp_fields,
         beacon=beacon,
+        ts=_ts(_text(elem.find("time"))),
         ev_z=ev_pack(ev),
     )

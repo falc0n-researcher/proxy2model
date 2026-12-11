@@ -158,6 +158,6 @@ def render_svg(m: Model) -> str:
     return "\n".join(parts)
 
 
-def write_svg(m: Model, path: str) -> None:
-    with atomic_write(path) as f:
+def write_svg(m: Model, path: str, batch=None) -> None:
+    with atomic_write(path, batch=batch) as f:
         f.write(render_svg(m))
