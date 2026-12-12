@@ -58,7 +58,23 @@ def test_the_capture_limits_survive_the_smallest_cap():
     assert "SCRIPT_NOT_READ" in {u["type"] for u in c["unknowns"]}
     assert any("not read" in x for x in c["limitations"])
     assert c["coverage"]["endpoints"] == "1/2 (capped)" and c["cap"] == 1
-    assert c["limitations"][-1].startswith("an absence here is a gap")
+    assert c["limitations"][-1].startswith("something missing from this package may have been cut")
+    assert c["coverage"]["sections"]["endpoints"] == {"total": 2, "included": 1, "omitted": 1,
+                                                      "complete": False, "selection": "attention"}
+
+
+def test_one_absence_rule_everywhere_and_it_never_equates_package_with_capture():
+    from proxy2model.core.context import ABSENCE_RULE, CONTEXT_RULES
+    from proxy2model.report import html
+    from proxy2model.cli import mcp
+    assert ABSENCE_RULE in CONTEXT_RULES
+    src = open(html.__file__).read()
+    assert "Absence from this context does not establish absence from the capture" in src
+    init = mcp.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}, ".")
+    assert "does not establish absence from the capture" in init["result"]["instructions"]
+    for text in (" ".join(CONTEXT_RULES), src, init["result"]["instructions"]):
+        assert "absence in the capture, never in the target" not in text
+        assert "is an absence in the capture" not in text
 
 
 def test_code_only_paths_are_not_counted_as_observed():

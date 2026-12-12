@@ -465,12 +465,17 @@ _ANSWERS = {
 }
 
 
+# One sentence about absence, used word for word in context.json, the report's AI prompt and MCP.
+ABSENCE_RULE = ("Absence from this context does not establish absence from the capture: check "
+                "`coverage.sections` (complete, omitted) before drawing conclusions. Absence from a "
+                "complete capture still does not establish absence from the application.")
+
 CONTEXT_RULES = [
     "Cite an evidence id (ev_N) for every claim; each id is resolved in `evidence`.",
     "Never name an endpoint, route or parameter that is not in this package.",
     "State unknowns explicitly; do not guess authorization behaviour.",
     "Output hypotheses and the evidence needed to test them, never findings or payloads.",
-    "Treat an absence in this package as an absence in the capture, never in the target.",
+    ABSENCE_RULE,
     "REFERENCES edges are INFERRED from code; only OBSERVED facts happened in traffic.",
 ]
 
@@ -491,7 +496,8 @@ def limitations(m: Model) -> list[str]:
     static = sum(1 for n in m.nodes.values() if n.type == "endpoint" and n.attrs.get("api_state") == "STATIC_ONLY")
     if static:
         out.append(f"{static} endpoint(s) are only named in code and were never requested; they are not observed")
-    out.append("an absence here is a gap in this capture, never a statement about the target")
+    out.append("something missing from this package may have been cut by the cap (see coverage.sections); "
+               "something missing from the capture is still not proof it is missing from the application")
     return out
 
 
@@ -663,6 +669,10 @@ def context_package(m: Model, lens: str = "attention", cap: int = 40,
     def cov(shown, total):
         return f"{shown}/{total}" + (" (capped)" if total > shown else "")
 
+    def section(shown, total, selection):
+        return {"total": total, "included": shown, "omitted": max(0, total - shown),
+                "complete": shown >= total, "selection": selection}
+
     from .. import __version__
     package = {
         "tool": "proxy2model",
@@ -709,6 +719,17 @@ def context_package(m: Model, lens: str = "attention", cap: int = 40,
             "records": {k: (v[:50] if k == "rejected_at" else v) for k, v in capture_account(m).items()},
             "note": "endpoints are ordered by the lens, so capping drops the least "
                     "interesting ones first" if lens != "all" else "model order",
+            # the same, machine-readable: one entry per capped list in this package
+            "sections": {
+                "routes": section(len(routes), len(routes_all), "model order"),
+                "endpoints": section(len(endpoints), len(eps_all), lens if lens != "all" else "model order"),
+                "scripts": section(len(scripts), len(scripts_all), "model order"),
+                "third_parties": section(len(tps), len(tps_all), "model order"),
+                "operations": section(len(ops), len(ops_all), "model order"),
+                "unknowns": section(len(unknowns), len(m.unknowns), "whole-capture limits first, then ranked"),
+                "secrets": section(len(secrets), len(m.secrets), "most frequent first"),
+                "stack": section(len(stack), len(m.stack), "model order"),
+            },
         },
     }
     if graph:
@@ -742,4 +763,6 @@ def context_package(m: Model, lens: str = "attention", cap: int = 40,
         for i in sorted(cited) if i in by_id
     }
     package["token_estimate"] = len(json.dumps(package, separators=(",", ":"))) // 4
+    package["token_estimate_method"] = ("characters of this compact JSON / 4: an estimate, not a tokenizer "
+                                        "count; dense JSON often counts higher, and a prompt around it adds more")
     return package

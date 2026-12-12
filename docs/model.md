@@ -95,7 +95,7 @@ pinned to the page's host, and left out of OpenAPI.
 
 ### `//` 6. Unknowns
 
-The model names its gaps. Absence in the model means absence in the capture, not in the target.
+The model names its gaps. Absence from the model means the capture did not show it; it does not mean the application lacks it.
 
 | Unknown | When |
 | --- | --- |

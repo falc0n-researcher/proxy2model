@@ -34,11 +34,12 @@ for r in accountant admin; do
 done
 
 step "cross-role: what anonymous reached, compared with a signed-in user"
-run cross-role juiceshop --low anon --high user --out "$out" | head -n 22
+# sed reads to the end, so the CLI never writes into a closed pipe (head would exit early: 141 under pipefail)
+run cross-role juiceshop --low anon --high user --out "$out" | sed -n '1,22p'
 echo "  ... (proxy2model cross-role juiceshop --low anon --high user --all)"
 
 step "diff: what signing in added to the app's surface"
-run diff juiceshop demo-anon demo-user --out "$out" | head -n 9
+run diff juiceshop demo-anon demo-user --out "$out" | sed -n '1,9p'
 
 step "outputs: $out/juiceshop/"
 echo "  report.html  model.json  model.v1.json  context.json  openapi.json  graph.db  exports/  inputs/"
@@ -46,6 +47,7 @@ echo "  every value is masked, but hostnames, paths and names stay: check docs/m
 
 report="$out/juiceshop/report.html"
 step "report: $report"
+if [ -n "${PROXY2MODEL_DEMO_NO_OPEN:-}" ]; then echo "  (not opened: PROXY2MODEL_DEMO_NO_OPEN is set)"; exit 0; fi
 case "$(uname -s)" in
   Darwin) open "$report" ;;
   Linux)  xdg-open "$report" >/dev/null 2>&1 || true ;;

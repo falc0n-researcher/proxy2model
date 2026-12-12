@@ -582,3 +582,26 @@ def test_query_unanswerable_is_refused_not_guessed(tmp_path):
     out = query(m, "who loves pizza")
     assert "cannot answer" in out and "model shape" not in out
     assert "Model call: none" in out
+
+
+def test_cross_role_never_calls_one_endpoint_both_reached_and_enforced(tmp_path):
+    # a 403 for the low role is a denial, not "reached"; a 2xx write is a write request, not a state change
+    reader = export(tmp_path, [
+        item(path="/api/admin/preferences", mime="JSON", status=403, resp_body="{}"),
+        item(path="/api/admin/flags", mime="JSON", status=403, resp_body="{}"),
+        item(path="/api/admin/flags", mime="JSON", status=200, resp_body="{}"),
+    ], "reader.xml")
+    editor = export(tmp_path, [
+        item(path="/api/admin/preferences", mime="JSON", status=200, resp_body="{}"),
+        item(path="/api/admin/flags", mime="JSON", status=200, resp_body="{}"),
+    ], "editor.xml")
+    out = str(tmp_path / "out")
+    assert main([reader, "-w", "t", "--role", "reader", "--out", out]) == 0
+    assert main([editor, "-w", "t", "--role", "editor", "--out", out]) == 0
+    r = cross_role(from_dict(json.load(open(os.path.join(out, "t", "model.json")))), "reader", "editor")
+    priv = {e["endpoint"]: e for e in r["low_reached_privileged"]}
+    enforced = {e["endpoint"] for e in r["enforced"]}
+    assert "GET /api/admin/preferences" in enforced and "GET /api/admin/preferences" not in priv
+    assert not set(priv) & enforced
+    assert priv["GET /api/admin/flags"]["outcome"]["reader"] == "mixed responses"
+    assert r["enforced"][0]["outcome"] == {"reader": "access denied in capture (403)", "editor": "2xx observed"}

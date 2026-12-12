@@ -1068,6 +1068,24 @@ def _ok(statuses) -> bool:
     return any(200 <= s < 300 for s in statuses or [])
 
 
+def outcome(statuses) -> str:
+    """What the capture shows one role got, in observational terms. Never a verdict."""
+    st = [s for s in statuses or [] if isinstance(s, int) and s > 0]
+    if not st:
+        return "insufficient evidence"
+    ok = any(200 <= s < 300 for s in st)
+    denied = [s for s in st if s in (401, 403)]
+    if ok and denied:
+        return "mixed responses"
+    if ok:
+        return "2xx observed"
+    if denied and all(s == 401 for s in denied):
+        return "authentication required or rejected (401)"
+    if denied:
+        return "access denied in capture (403)"
+    return "no 2xx observed"
+
+
 # the authorization question each kind of divergence raises, named the way an API tester names it
 CROSS_ROLE_FAMILY = {
     "low_reached_privileged": "function-level authorization (OWASP API5)",
@@ -1084,13 +1102,17 @@ _WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 def cross_role(m: Model, low: str, high: str) -> dict:
     """Compare what a low and a high role reached. Output is hypotheses, never findings.
 
-    low_reached_privileged   the low role got through to a privileged-looking path.
+    low_reached_privileged   the low role got a 2xx from a privileged-looking path.
     object_reads             the low role got a 2xx from an endpoint keyed by an object id:
                              ask for the high role's object as the low role (BOLA).
-    low_writes               the low role changed state (POST, PUT, PATCH, DELETE) and got a 2xx.
+    low_writes               the low role sent a write request (POST, PUT, PATCH, DELETE) and got a 2xx.
+                             A 2xx does not show that state changed; that needs checking.
     high_only                the high role reached it, the low role never tried: replay it.
-    enforced                 the low role got 401/403 where the high role got 2xx: the
-                             control to compare every other replay against.
+    enforced                 the low role got only 401/403 (never a 2xx) where the high role got
+                             2xx: the control to compare every other replay against.
+
+    The same endpoint never lands in both low_reached_privileged and enforced. Every entry
+    carries `outcome`: what each role got, in words (e.g. "mixed responses").
     shared_same_success      both roles got a 2xx: compare what each was shown.
 
     Each entry carries `family` (the authorization question), `unknown` and a safe `next` check.
@@ -1113,7 +1135,9 @@ def cross_role(m: Model, low: str, high: str) -> dict:
         sbr = node.attrs.get("status_by_role", {})
         entry = {"endpoint": node.label, "id": node.id,
                  "evidence": evs(node, low if rl else high),
-                 "statuses": {r: sbr.get(r, []) for r in (low, high) if r in sbr}}
+                 "statuses": {r: sbr.get(r, []) for r in (low, high) if r in sbr},
+                 "outcome": {r: outcome(sbr.get(r)) if r in node.roles else "unobserved for this role"
+                             for r in (low, high)}}
         low_ok, high_ok = _ok(sbr.get(low)), _ok(sbr.get(high))
         method = (node.attrs.get("method") or "").upper()
         tag = lambda kind, **kw: {**entry, "kind": kind, "family": CROSS_ROLE_FAMILY[kind], **kw}
@@ -1121,9 +1145,11 @@ def cross_role(m: Model, low: str, high: str) -> dict:
             high_only.append(tag("high_only",
                                  unknown=f"whether '{low}' can reach it",
                                  next=f"replay as '{low}' and compare with '{high}'"))
-        elif rl and PRIV_RE.search(path):
+        elif rl and low_ok and PRIV_RE.search(path):
             low_priv.append(tag("low_reached_privileged",
-                                unknown="whether the low-role response was authorised or a leak",
+                                unknown="whether the low-role response was authorised or a leak"
+                                        + (" (it was also denied at times)" if any(
+                                            s in (401, 403) for s in sbr.get(low, [])) else ""),
                                 next=f"compare '{low}' and '{high}' response bodies"))
         elif rl and rh and low_ok and high_ok:
             shared.append(tag("shared_same_success",
@@ -1132,7 +1158,8 @@ def cross_role(m: Model, low: str, high: str) -> dict:
         if rl and low_ok and method in _WRITE_METHODS:
             on_object = bool(_OBJECT_KEY.search(path))
             writes.append(tag("low_writes",
-                              unknown=f"whether '{low}' may {method} here" + (" on a record it does not own" if on_object else ""),
+                              unknown=f"whether '{low}' may {method} here" + (" on a record it does not own" if on_object else "")
+                                      + "; a 2xx alone does not show that anything was stored",
                               next=f"confirm in the app's design that '{low}' may {method} here; if not, "
                                    f"repeat it as '{low}' on a test record you own"))
         elif rl and low_ok and _OBJECT_KEY.search(path):
@@ -1141,7 +1168,7 @@ def cross_role(m: Model, low: str, high: str) -> dict:
                                next=(f"as '{low}', request an id seen in '{high}' traffic" if rh else
                                      f"as '{low}', request an id that belongs to another test account")
                                     + "; another account's data coming back is the gap, a 403/404 is the control working"))
-        if rl and rh and high_ok and any(s in (401, 403) for s in sbr.get(low, [])):
+        if rl and rh and high_ok and not low_ok and any(s in (401, 403) for s in sbr.get(low, [])):
             enforced.append(tag("enforced",
                                 unknown="whether every route to this data is guarded the same way",
                                 next=f"use this '{low}' response as the denial to compare other replays with"))

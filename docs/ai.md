@@ -58,7 +58,7 @@ Other clients take the same command in their config:
 - State unknowns; do not guess authorization behaviour.
 - Output hypotheses and how to test them, not findings.
 - `REFERENCES` edges are inferred from code; only observed facts happened.
-- Absence in the package is absence in the capture.
+- Absence from the package is not absence from the capture: lists are capped, and `coverage.sections` says, per list, how many were included, how many omitted and whether it is complete. Absence from a complete capture is still not absence from the application.
 
 ---
 
@@ -84,7 +84,7 @@ The package is provider-agnostic. Paste it into any chat model or give the file 
 
 ### `//` Size
 
-The package grows with the app's structure, not its bytes: about 6k tokens for the 17-request sample, about 37k for the 417-request Juice Shop capture (2.6 MB of raw traffic). It is capped, and its coverage section says what was cut.
+The package grows with the app's structure, not its bytes: about 6k tokens for the 17-request sample, about 38k for the 417-request Juice Shop capture, whose decoded text traffic is about 161k (about 440k if image and font bodies are counted byte for byte). These are estimates, characters ÷ 4, the same for both sides; a real tokenizer usually counts dense JSON higher, so measure with your model's tokenizer before relying on a figure. `token_estimate` in `context.json` is this estimate for the bare package; the report's **Copy for AI** shows the estimate for the exact text it copies, prompt included, and copies compact JSON. The package is capped, and `coverage.sections` says, per list, what was cut.
 
 ---
 

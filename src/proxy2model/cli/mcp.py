@@ -15,6 +15,7 @@ import re
 import sys
 
 from .. import __version__
+from ..core.context import ABSENCE_RULE
 from .common import _NAME_RE
 
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
@@ -181,6 +182,9 @@ def _page(rows: list, limit: int, key: str) -> str:
     out = {key: rows[:limit], "total": len(rows)}
     if len(rows) > limit:
         out["truncated"] = True
+    # machine-readable coverage, as context.json gives it per section
+    out["coverage"] = {"total": len(rows), "included": min(limit, len(rows)),
+                       "omitted": max(0, len(rows) - limit), "complete": len(rows) <= limit}
     return json.dumps(out, indent=1)
 
 
@@ -306,8 +310,10 @@ def handle(msg: dict, root: str) -> dict | None:
                   "capabilities": {"tools": {}},
                   "serverInfo": {"name": "proxy2model", "version": __version__},
                   "instructions": "Models of web apps built from captured traffic. Start with list_models, then "
-                                  "query <app> help. Every answer cites evidence ids (ev_N); absence means the "
-                                  "capture did not show it, not that it does not exist. The v1 tools (list_endpoints, "
+                                  "query <app> help. Every answer cites evidence ids (ev_N). "
+                                  + ABSENCE_RULE.replace("this context", "an answer")
+                                  .replace("`coverage.sections` (complete, omitted)", "`coverage` and `truncated`") +
+                                  " The v1 tools (list_endpoints, "
                                   "endpoint_detail, unreached_surface, auth_matrix, evidence) answer in JSON "
                                   "over the shared schema. Never call anything a "
                                   "vulnerability: these are leads to verify in an authorized session."}

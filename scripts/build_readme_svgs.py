@@ -25,8 +25,9 @@ INK, EMBER, CREAM, BRIGHT, MUTED, FAINT, CARD = "#0b0a08", "#e85002", "#ded2c0",
 
 # from the four-role Juice Shop build: proxy2model samples/juiceshop-$r.xml -w juiceshop --role $r
 FIGURES = {"requests": 417, "endpoints": 104, "code_only": 16, "roles": 4, "paths": 68, "ops": 88, "masked": 86,
-           # proxy2model cross-role juiceshop --low anon --high user; context.json against the decoded capture
-           "priv_reached": 2, "anon_writes": 2, "context_k": 37, "raw_k": 440}
+           # cross-role juiceshop --low anon --high user; context.json against the decoded text traffic
+           # (binary bodies left out), both as characters / 4
+           "priv_reached": 2, "anon_writes": 2, "context_k": 38, "raw_k": 161}
 
 
 def font_face() -> str:
@@ -153,10 +154,10 @@ def ledger() -> str:
     cards = [
         card(1, 0, cw, "001", "CROSS-ROLE", "Admin answered anonymous", "200",
              ["from /rest/admin/application-", "configuration, request cited"], ["ROLES", "API5"], "EV_93"),
-        card(2, cw + gap, cw, "002", "CROSS-ROLE", "Anonymous changed a product", "PUT",
-             ["/api/Products/{id} returned 200", "with no login at all"], ["ROLES", "API5"], "EV_285", lit=True),
+        card(2, cw + gap, cw, "002", "CROSS-ROLE", "Anonymous PUT a product: 200", "PUT",
+             ["/api/Products/{id}, no login;", "whether it stored is unchecked"], ["ROLES", "API5"], "EV_285", lit=True),
         card(3, 2 * (cw + gap), cw, "003", "CONTEXT.JSON", "Hand an AI the model", f"{f['context_k']}k",
-             [f"tokens of cited evidence instead", f"of ~{f['raw_k']}k of raw traffic"], ["AI", "MCP"], "SECRETS MASKED"),
+             [f"est. tokens of cited evidence vs", f"~{f['raw_k']}k of decoded text traffic"], ["AI", "MCP"], "SECRETS MASKED"),
     ]
     return svg(w, h, f'<rect width="{w}" height="{h}" fill="none"/>\n' + "\n".join(cards))
 

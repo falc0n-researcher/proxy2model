@@ -100,11 +100,11 @@ Rebuilding a role replaces only that role; a build without `--role`, or with `--
 `cross-role` sorts every divergence into the authorization question it raises, each with the request
 that shows it and a safe next check:
 
-- **privileged-looking reached**: the low role got through to an admin-style path.
+- **privileged-looking answered 2xx**: the low role got a 2xx from an admin-style path. A 401/403 there is not "reached".
 - **object reads**: the low role read an object by id. Ask for another account's id as the low role (BOLA).
-- **writes**: the low role changed state (POST, PUT, PATCH, DELETE) and got a 2xx.
+- **write requests answered 2xx**: the low role sent POST, PUT, PATCH or DELETE and got a 2xx. A 2xx does not show that anything was stored.
 - **untested**: only the high role tried it. Replay it as the low role.
-- **enforced**: 401/403 for the low role, 2xx for the high. The control to compare other replays with.
+- **enforced**: only 401/403 for the low role (never a 2xx), 2xx for the high. The control to compare other replays with.
 - **both got 2xx**: compare what each role was shown.
 
 `--json` gives all of it with a `headline` count per intent; long sections stop at 10 unless `--all`.

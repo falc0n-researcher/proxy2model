@@ -104,8 +104,8 @@ def cmd_crossrole(args) -> int:
         return 0
 
     lo, hi, h = args.low, args.high, result["headline"]
-    print(f"{lo} vs {hi}: {h['low_reached_privileged']} privileged-looking reached · "
-          f"{h['object_reads']} object reads to test · {h['low_writes']} writes by {lo} · "
+    print(f"{lo} vs {hi}: {h['low_reached_privileged']} privileged-looking answered 2xx · "
+          f"{h['object_reads']} object reads to test · {h['low_writes']} write requests answered 2xx · "
           f"{h['high_only']} untested · {h['enforced']} enforced\n")
 
     def show(title, items, limit=None):
@@ -115,17 +115,20 @@ def cmd_crossrole(args) -> int:
         for s in items[:limit]:
             ev = ", ".join(f"ev_{e}" for e in s["evidence"])
             st = " ".join(f"{r}={v}" for r, v in s["statuses"].items())
+            mixed = [r for r, o in s.get("outcome", {}).items() if o == "mixed responses"]
+            if mixed:
+                st += f"  (mixed responses for {', '.join(mixed)})"
             print(f"  {s['endpoint']:<44} {ev}  {st}")
             print(f"    unknown: {s['unknown']} · next: {s['next']}")
         if limit and len(items) > limit:
             print(f"  ... {len(items) - limit} more (--json for all)")
         print()
 
-    show(f"'{lo}' reached privileged-looking endpoints", result["low_reached_privileged"])
+    show(f"'{lo}' got 2xx from privileged-looking endpoints", result["low_reached_privileged"])
     show(f"'{lo}' read objects by id", result["object_reads"])
-    show(f"'{lo}' changed state", result["low_writes"])
+    show(f"'{lo}' write requests answered 2xx (state change not shown)", result["low_writes"])
     show(f"'{hi}' reached, '{lo}' never tried", result["high_only"], limit=None if args.all else 10)
-    show(f"denied to '{lo}', allowed to '{hi}'", result["enforced"])
+    show(f"only 401/403 for '{lo}', 2xx for '{hi}'", result["enforced"])
     show("both roles got 2xx", result["shared_same_success"], limit=None if args.all else 10)
     print("Each is a hypothesis to verify in an authorised session, not a finding.")
     return 0

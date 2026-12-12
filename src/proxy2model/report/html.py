@@ -646,7 +646,7 @@ const PROMPT=[
 "- Cite the evidence id(s) — ev_N — for every claim. The `evidence` map resolves each one to a real request.",
 "- Never name an endpoint, parameter, route, host or cookie that is not in the model, and never assert an edge the graph does not contain.",
 "- Everything you produce is a hypothesis to verify safely, never a finding, an exploit or a payload. The goal is to understand the app deeply, not to attack it.",
-"- An absence in the model is an absence in the capture, not proof of absence in the target. `inferred` means found in code, not confirmed called.",
+"- Absence from this context does not establish absence from the capture: check `coverage.sections` (complete, omitted) before drawing conclusions. Absence from a complete capture still does not establish absence from the application. `inferred` means found in code, not confirmed called.",
 "",
 "Do this:",
 "",
@@ -664,14 +664,14 @@ function buildCopy(scope){
   if(scope==="methodology"){
     // a distinct prompt: turn the model + scaffold into a target-specific methodology
     const obj={app:CTX.app,scope:CTX.scope,shape:CTX.shape,plan_scaffold:METH.scaffold,
-      graph:CTX.graph,endpoints:CTX.endpoints,unknowns:CTX.unknowns,evidence:CTX.evidence};
-    return [(METH.prompt||[]).join("\n"),"","MODEL AND SCAFFOLD (JSON):","```json",JSON.stringify(obj,null,2),"```"].join("\n");
+      graph:CTX.graph,endpoints:CTX.endpoints,unknowns:CTX.unknowns,coverage:CTX.coverage,evidence:CTX.evidence};
+    return [(METH.prompt||[]).join("\n"),"","MODEL AND SCAFFOLD (JSON):","```json",JSON.stringify(obj),"```"].join("\n");
   }
-  if(scope==="endpoints"){obj={app:CTX.app,scope:CTX.scope,endpoints:CTX.endpoints,evidence:CTX.evidence};note="endpoints and evidence only";}
-  else if(scope==="open"){obj={app:CTX.app,unknowns:CTX.unknowns,endpoints:CTX.endpoints,evidence:CTX.evidence};note="open questions, with endpoints for context";}
-  else if(scope==="graph"){obj={app:CTX.app,scope:CTX.scope,shape:CTX.shape,graph:CTX.graph,evidence:CTX.evidence};note="reasoning graph — adjacency and derived views";}
+  if(scope==="endpoints"){obj={app:CTX.app,scope:CTX.scope,endpoints:CTX.endpoints,coverage:CTX.coverage,evidence:CTX.evidence};note="endpoints and evidence only";}
+  else if(scope==="open"){obj={app:CTX.app,unknowns:CTX.unknowns,endpoints:CTX.endpoints,coverage:CTX.coverage,evidence:CTX.evidence};note="open questions, with endpoints for context";}
+  else if(scope==="graph"){obj={app:CTX.app,scope:CTX.scope,shape:CTX.shape,graph:CTX.graph,coverage:CTX.coverage,evidence:CTX.evidence};note="reasoning graph — adjacency and derived views";}
   else{obj=CTX;note="whole model";}
-  return [PROMPT,"",`MODEL (${note}, JSON):`,"```json",JSON.stringify(obj,null,2),"```"].join("\n");
+  return [PROMPT,"",`MODEL (${note}, JSON):`,"```json",JSON.stringify(obj),"```"].join("\n");
 }
 function doCopy(scope,btn){
   const text=buildCopy(scope);
@@ -680,14 +680,18 @@ function doCopy(scope,btn){
   else fallbackCopy(text,done);
 }
 function fallbackCopy(text,done){const ta=document.createElement("textarea");ta.value=text;ta.style.position="fixed";ta.style.opacity="0";document.body.append(ta);ta.select();try{document.execCommand("copy");done();}catch(e){}ta.remove();}
-$("#copytok").textContent="~"+Math.max(1,Math.round((CTX.token_estimate||0)/1000))+"k tok";
+// estimated on the exact text each copy puts on the clipboard: characters / 4, not a tokenizer count
+const estTok=scope=>Math.ceil(buildCopy(scope).length/4);
+const kTok=n=>"~"+Math.max(1,Math.round(n/1000))+"k tok (est.)";
+const TOK_NOTE="Estimate: characters of the copied text / 4. Tokenizers differ; dense JSON often counts higher.";
+$("#copytok").textContent=kTok(estTok("whole"));$("#copytok").title=TOK_NOTE;
 $("#copyai").onclick=()=>doCopy("whole");
 const OPTS=[["methodology","Hunting methodology","have the AI reason a recon & hunting plan for THIS app, not a checklist",null],
-  ["whole","Whole model","everything an AI needs, with the rules",CTX.token_estimate],
+  ["whole","Whole model","everything an AI needs, with the rules",null],
   ["graph","Reasoning graph","adjacency + communities, flows, trust zones, for the AI to traverse",null],
   ["endpoints","Endpoints only","the API surface with parameters and evidence",null],
   ["open","Open questions only","what to test next, for a focused prompt",null]];
-$("#copyopts").innerHTML=OPTS.map(([k,t,d,tok])=>`<button role="menuitem" data-scope="${k}"><b>${esc(t)}</b><span>${esc(d)}${tok?` · ~${Math.round(tok/1000)}k tok`:""}</span></button>`).join("");
+$("#copyopts").innerHTML=OPTS.map(([k,t,d])=>`<button role="menuitem" data-scope="${k}" title="${esc(TOK_NOTE)}"><b>${esc(t)}</b><span>${esc(d)} · ${kTok(estTok(k))}</span></button>`).join("");
 $("#copymenu").onclick=e=>{e.stopPropagation();$("#copyopts").hidden=!$("#copyopts").hidden;};
 $$("#copyopts button").forEach(b=>b.onclick=()=>doCopy(b.dataset.scope));
 document.addEventListener("click",e=>{if(!e.target.closest(".copyai"))$("#copyopts").hidden=true;});
@@ -704,9 +708,15 @@ function signalsFor(e){
   if(e.state==="STATIC_ONLY") sig.push({sev:STATIC_N>12&&!e.privileged?"info":"hot",ttl:"Referenced in code, never called",
     why:"The client code names this endpoint but no request to it was captured, so nobody has walked this path.",
     next:"Request it directly in an authorised session and observe the response."});
-  if(e.privileged&&e.requests>0) sig.push({sev:"hot",ttl:"Privileged-looking path was reached",
-    why:"The path matches an admin/internal pattern and appears in the capture"+(e.roles.length?` (roles: ${e.roles.join(", ")})`:"")+".",
+  /* "reached" means a 2xx came back; a 401/403 there is the control working, not a lead */
+  const okRoles=Object.entries(e.status_by_role||{}).filter(([,v])=>(v||[]).some(x=>x>=200&&x<300)).map(([r])=>r);
+  const any2xx=(e.statuses||[]).some(x=>x>=200&&x<300);
+  if(e.privileged&&e.requests>0&&any2xx) sig.push({sev:"hot",ttl:"Privileged-looking path answered 2xx",
+    why:"The path matches an admin/internal pattern and a 2xx response was captured"+(okRoles.length?` (2xx for: ${okRoles.join(", ")})`:"")+".",
     next:"Confirm the response was meant for the caller; replay across accounts."});
+  else if(e.privileged&&e.requests>0) sig.push({sev:"info",ttl:"Privileged-looking path, no 2xx observed",
+    why:`Requested, but every captured status was ${(e.statuses||[]).join(", ")||"unavailable"}: access was denied or failed in this capture.`,
+    next:"Keep it as the denial to compare other replays with."});
   else if(e.privileged) sig.push({sev:"hot",ttl:"Privileged-looking path referenced",
     why:"The path matches an admin/internal pattern; it was only referenced in code, never requested.",
     next:"Request it in an authorised session and observe who is allowed in."});
@@ -718,8 +728,8 @@ function signalsFor(e){
     why:"Some requests carried a credential and some did not, so it is unclear whether auth is required.",
     next:"Replay it unauthenticated and compare the response."});
   if(e.requests>0&&e.method!=="*"&&e.method!=="GET"&&e.method!=="HEAD"&&!e.credentials.length)
-    sig.push({sev:"info",ttl:"State-changing call without an observed credential",
-      why:`A ${e.method} request with no credential seen on it.`,
+    sig.push({sev:"info",ttl:"Write request without an observed credential",
+      why:`A ${e.method} request with no credential seen on it. A 2xx to it would not by itself show that anything was stored.`,
       next:"Check whether it is meant to require authentication."});
   return sig;
 }
@@ -880,7 +890,10 @@ function vCrossrole(){
   reached.forEach(e=>{
     const sbr=e.status_by_role||{};
     const ok=r=>(sbr[r]||[]).some(s=>s>=200&&s<300);
-    if(e.privileged&&e.roles.length) note(e,"privileged path reached by "+e.roles.join(", "));
+    if(e.privileged&&e.roles.length){
+      const got=e.roles.filter(ok), not=e.roles.filter(r=>!ok(r));
+      if(got.length) note(e,"privileged-looking path, 2xx for "+got.join(", ")+(not.length?"; no 2xx for "+not.join(", "):""));
+    }
     roles.forEach(lo=>roles.forEach(hiR=>{if(lo!==hiR&&(sbr[lo]||[]).some(s=>s===403||s===401)&&ok(hiR))note(e,`${lo} got ${sbr[lo].join("/")}, ${hiR} got ${sbr[hiR].join("/")}`);}));
   });
   const hi=Object.values(hiBy).map(x=>({e:x.e,note:x.notes.join(" · ")}));

@@ -92,3 +92,10 @@ def test_sample_osint_is_synthetic_and_loads_end_to_end(tmp_path):
     assert "infra:headers" in html and '"EXTERNAL"' in html
     ctx = json.loads((out / "shop" / "context.json").read_text())
     assert ctx["osint"]["host"] == "shop.example.com"
+
+
+def test_demo_never_cuts_the_cli_off_mid_write():
+    # `| head` closes the pipe early; under `set -o pipefail` the CLI's broken-pipe exit (141) ended the demo
+    src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "demo.sh")).read()
+    assert "set -euo pipefail" in src
+    assert "| head" not in src

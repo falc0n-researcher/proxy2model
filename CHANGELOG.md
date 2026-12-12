@@ -1,5 +1,44 @@
 # Changelog
 
+## 2.2.1
+
+A wording and accounting release: what the tool tells an AI and a reader now says exactly what the capture
+shows, and no more. Compatible with 2.2.0: every command, option, field and endpoint id is unchanged; the
+fields below are added.
+
+### Fixed
+
+- **Absence**: `context.json`, the report's AI prompt and the MCP server said an absence from the package was an
+  absence from the capture, but the package is capped (e.g. 40 of 104 endpoints). They now share one rule:
+  absence from the context does not establish absence from the capture, and absence from a complete capture
+  does not establish absence from the application.
+- **cross-role**: an endpoint the low role only got 401/403 from was counted as "privileged-looking reached"
+  and as "enforced" at once. "Reached" now needs a 2xx; "enforced" needs the low role to have had no 2xx.
+  Wording says what was observed: "answered 2xx", "write requests answered 2xx (state change not shown)".
+  The report's priority cards and cross-role view follow the same rule.
+- **Copy for AI** copies compact JSON (about 42% fewer characters for the Juice Shop model) and its token
+  figure is now estimated on the exact text copied, prompt included, and labelled as an estimate. Export JSON
+  still downloads indented JSON for people.
+- **demo.sh** could stop at the cross-role step on Linux: `head` closed the pipe and `pipefail` ended the
+  script. It reads with `sed` now, and CI runs the whole demo, from the checkout and from a fresh wheel install.
+- README and docs: the token comparison now says what it measures (characters ÷ 4 on both sides; decoded text
+  traffic is ~161k, ~440k only if image and font bodies are counted byte for byte).
+
+### Added
+
+- `context.json` → `coverage.sections`: per capped list, `total`, `included`, `omitted`, `complete` and
+  `selection`. The `coverage` strings stay as they were.
+- `context.json` → `token_estimate_method`, saying how `token_estimate` is computed.
+- `cross-role --json`: each entry has `outcome` per role ("2xx observed", "access denied in capture (403)",
+  "authentication required or rejected (401)", "mixed responses", "insufficient evidence", "unobserved for
+  this role").
+- MCP paged answers carry `coverage` (`total`, `included`, `omitted`, `complete`).
+
+### Upgrade and rollback
+
+`pip install -U proxy2model`. Models need no rebuild for the CLI; rebuild to refresh `report.html` and
+`context.json`. To go back: `pip install proxy2model==2.2.0`.
+
 ## 2.2.0
 
 A correctness release. Every answer says what it searched and what the capture could not show, a body the

@@ -36,46 +36,50 @@ anonymous is compared with a signed-in user, the surface the login opened is dif
 
 ### `//` cross-role — what each role should not have reached
 
-<img src="https://raw.githubusercontent.com/falc0n-researcher/proxy2model/main/assets/readme/ledger.svg" alt="From the Juice Shop sample: an admin endpoint answered anonymous with 200, anonymous changed a product with PUT, and context.json is 37k tokens instead of about 440k of raw traffic" width="100%">
+<img src="https://raw.githubusercontent.com/falc0n-researcher/proxy2model/main/assets/readme/ledger.svg" alt="From the Juice Shop sample: an admin endpoint answered anonymous with 200, a PUT to a product answered anonymous with 200, and context.json is about 38k estimated tokens against about 161k for the decoded text traffic" width="100%">
 
 Record the app once per role (`--role anon`, `--role user`, ...) and ask what the lower one reached:
 
 ```
 $ proxy2model cross-role juiceshop --low anon --high user
-anon vs user: 2 privileged-looking reached · 3 object reads to test · 2 writes by anon · 31 untested · 12 enforced
+anon vs user: 2 privileged-looking answered 2xx · 3 object reads to test · 2 write requests answered 2xx · 31 untested · 12 enforced
 
-'anon' reached privileged-looking endpoints (2)  [function-level authorization (OWASP API5)]
+'anon' got 2xx from privileged-looking endpoints (2)  [function-level authorization (OWASP API5)]
   GET /rest/admin/application-configuration    ev_93  anon=[200] user=[200]
     unknown: whether the low-role response was authorised or a leak · next: compare 'anon' and 'user' response bodies
 
-'anon' changed state (2)  [function-level authorization (OWASP API5)]
+'anon' write requests answered 2xx (state change not shown) (2)  [function-level authorization (OWASP API5)]
   PUT /api/Products/{id}                       ev_285  anon=[200]
-    unknown: whether 'anon' may PUT here on a record it does not own · next: confirm in the app's design ...
+    unknown: whether 'anon' may PUT here on a record it does not own; a 2xx alone does not show ... · next: ...
 ```
 
 Each divergence is named for the question it raises:
 
 | Intent | What it means | The next safe check |
 | --- | --- | --- |
-| privileged-looking reached | the low role got through to an admin-style path | compare both roles' response bodies |
+| privileged-looking answered 2xx | the low role got a 2xx from an admin-style path | compare both roles' response bodies |
 | object reads | the low role read an object by id (a BOLA question) | ask for another account's id as the low role |
-| writes | the low role changed state and got a 2xx | confirm the design allows it, on a record you own |
+| write requests answered 2xx | the low role sent POST/PUT/PATCH/DELETE and got a 2xx; whether anything was stored is not shown | confirm the design allows it, on a record you own |
 | untested | only the high role ever tried it | replay it as the low role |
-| enforced | 401/403 for the low role, 2xx for the high | the control every other replay is compared with |
+| enforced | only 401/403 for the low role (never a 2xx), 2xx for the high | the control every other replay is compared with |
 
 ---
 
 ### `//` hand an AI the model, not the traffic
 
 Raw traffic pasted into an LLM is huge, full of secrets, and invites guessing. `context.json` is the
-model packed for an AI: about **37k tokens for the Juice Shop capture instead of ~440k**, every value
-masked, every fact tied to an evidence id, and rules the model must follow:
+model packed for an AI: about **38k tokens for the Juice Shop capture, against ~161k for its decoded text
+traffic** (~440k if image and font bodies are counted byte for byte). Both are estimates, characters ÷ 4,
+not a tokenizer count: dense JSON usually counts higher, and the report's prompt adds a little. Every value
+is masked, every fact tied to an evidence id, and the package carries rules the model must follow:
 
 ```
 Cite an evidence id (ev_N) for every claim; each id is resolved in `evidence`.
 Never name an endpoint, route or parameter that is not in this package.
 State unknowns explicitly; do not guess authorization behaviour.
-Treat an absence in this package as an absence in the capture, never in the target.
+Absence from this context does not establish absence from the capture: check `coverage.sections`
+(complete, omitted) before drawing conclusions. Absence from a complete capture still does not
+establish absence from the application.
 ```
 
 Or let an agent ask the model itself over MCP (`proxy2model mcp`): the same cited answers as the CLI,

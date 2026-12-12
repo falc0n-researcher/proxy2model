@@ -313,7 +313,7 @@ function vMore(){
     <tr><td>Static assets (not mapped)</td><td>${cap.static_assets??0}</td></tr>
     <tr><td>CORS preflights</td><td>${cap.preflight??0}</td></tr>
     <tr><td>Roles</td><td>${esc(roles.join(", ")||"none")}</td></tr></tbody></table>
-    <div class="dnote">An absence here is an absence in the <b>capture</b>, never a statement about the target.</div></div></div>
+    <div class="dnote">Something absent from the capture is not proof it is absent from the <b>application</b>.</div></div></div>
   </div>
   ${D.osint?`<div class="dgrid" style="grid-template-columns:minmax(0,1fr)">${osintCard()}</div>`:""}`;
 }
