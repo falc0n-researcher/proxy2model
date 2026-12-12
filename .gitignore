@@ -33,6 +33,5 @@ proxy2model-out/
 uv.lock
 
 # real-site captures kept locally for testing redaction; never commit
-samples/sample-romaantwerpen.xml
-samples/sample-shop-bolt-new.xml
+samples/sample-*.xml
 samples/private/
