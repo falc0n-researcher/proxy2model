@@ -99,6 +99,25 @@ def test_out_of_scope_and_redirects_are_recorded_as_before(monkeypatch):
         [("/old", "302", None), ("/new", "200", None)]
 
 
+
+def test_stopping_handles_what_the_browser_already_sent(monkeypatch):
+    # Ctrl-C right after a click: the events are already on the socket. They are recorded, not dropped,
+    # and a request still loading is counted so the session can say so.
+    events = _exchange("1", "https://app.test/api/last", 200) + [
+        {"method": "Network.requestWillBeSent", "sessionId": "S1",
+         "params": {"requestId": "2", "type": "Fetch", "request": {"url": "https://app.test/api/slow", "method": "GET", "headers": {}}}}]
+    fake = FakeCDP([{"method": "Target.attachedToTarget",
+                     "params": {"sessionId": "S1", "targetInfo": {"type": "page"}}}, *events], {"1": {"body": "{}"}})
+    monkeypatch.setattr(rec_mod, "CDP", lambda ws: fake)
+    monkeypatch.setattr(rec_mod, "WebSocket", lambda url: None)
+    got = []
+    r = rec_mod.Recorder("ws://fake", lambda u: "app.test" in u, got.extend)
+    r.stop.set()                              # asked to stop before reading a single event
+    r.run()
+    assert [i.findtext("path") for i in got] == ["/api/last"]
+    assert r.unfinished == 1 and r.error is None
+
+
 # ---- browse holds the folder like a build ------------------------------------------------------
 
 def test_a_browse_session_claims_its_folder(tmp_path, monkeypatch, capsys):

@@ -1,5 +1,31 @@
 # Changelog
 
+## 2.2.2
+
+Evidence fixes from the second external review. Compatible with 2.2.1: every command, option and field is
+kept; `cross-role` adds one kind.
+
+### Fixed
+
+- **cross-role citations cover every reported outcome**: each entry cites one request for each status each
+  role got. Three 403s and then a 200 cited only the 403s, so the 200 that made it "reached" had no citation.
+- **cross-role cites only requests to the endpoint**: the script that names an endpoint was cited as if it
+  were a request to it (e.g. `GET /main.js` on `POST /api/Users`), and could read as a 200 for that role.
+- **"enforced" means every low-role response was 401/403.** 403 and 500 together are now `low_mixed_errors`
+  ("401/403 and other errors"), and `outcome` says "mixed error responses". In the Juice Shop sample,
+  `POST /rest/user/login` (anonymous got 401 and 500) moves from enforced to mixed errors.
+- **Focused AI copies say what they leave out**: "Endpoints only", "Open questions", "Reasoning graph" and
+  "Hunting methodology" no longer reuse the whole package's coverage. A list not in the copy is marked
+  `included: 0, in_this_export: false` and named in `coverage.export.sections_left_out`.
+- **browse**: stopping a session (Ctrl-C) handles the events the browser has already sent before it exits,
+  so the last requests are recorded, and says how many requests were still loading and are not recorded.
+  The test that checks a second tab waits for that tab's own request instead of a fixed 3 seconds; it
+  failed once on Python 3.10 in the 2.2.1 release run.
+
+### Added
+
+- `cross-role`: `low_mixed_errors` and its `headline` count.
+
 ## 2.2.1
 
 A wording and accounting release: what the tool tells an AI and a reader now says exactly what the capture

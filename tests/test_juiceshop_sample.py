@@ -170,3 +170,21 @@ def test_accountant_role_adds_a_fourth_view(model):
     r = cross_role(model, "user", "accountant")
     assert r["shared_same_success"]
     assert "accountant" in model.roles
+
+
+def test_cross_role_cites_only_requests_to_the_endpoint_and_each_status_it_reports(model):
+    meta = {e["id"]: e for e in model.evidence_log.meta()}
+    code = {i for e in model.edges if e.type == "REFERENCES" for i in e.evidence}
+    r = cross_role(model, "anon", "user")
+    kinds = [k for k in r["headline"]]
+    for kind in kinds:
+        for entry in r[kind]:
+            method = entry["endpoint"].split(" ", 1)[0]
+            for i in entry["evidence"]:
+                assert i not in code, (entry["endpoint"], i)            # the script that names it is not a request
+                assert method == "*" or meta[i]["method"] == method, (entry["endpoint"], i)
+            cited = {(meta[i]["role"], meta[i]["status"]) for i in entry["evidence"]}
+            for role, statuses in entry["statuses"].items():
+                assert {(role, s) for s in statuses} <= cited, (entry["endpoint"], role, statuses, cited)
+    login = [e for e in r["low_mixed_errors"] if e["endpoint"] == "POST /rest/user/login"]
+    assert login and login[0]["outcome"]["anon"] == "mixed error responses"

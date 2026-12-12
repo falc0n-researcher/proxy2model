@@ -95,7 +95,11 @@ def test_passive_records_every_tab_the_user_opens(base, tmp_path, monkeypatch, c
                                       "new Image().src = '/logo.png';"
                                       "new WebSocket('ws://' + location.host + '/ws');"}, sid)
         cdp.call("Runtime.evaluate", {"expression": "window.open('/#/about')", "userGesture": True}, sid)   # a new tab
-        time.sleep(3)
+        # wait for the new tab's own API call, not a fixed time: a cold renderer on a busy runner is slow
+        deadline = time.time() + 30
+        while not any(e["p"] == "/api/about" for e in App.log) and time.time() < deadline:
+            time.sleep(0.1)
+        time.sleep(1)                                                # its records reach the recorder
 
     rc, model, outdir = session(base, tmp_path, monkeypatch, "--passive", drive=drive)
     assert rc == 0

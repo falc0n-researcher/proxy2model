@@ -42,10 +42,10 @@ Record the app once per role (`--role anon`, `--role user`, ...) and ask what th
 
 ```
 $ proxy2model cross-role juiceshop --low anon --high user
-anon vs user: 2 privileged-looking answered 2xx · 3 object reads to test · 2 write requests answered 2xx · 31 untested · 12 enforced
+anon vs user: 2 privileged-looking answered 2xx · 3 object reads to test · 2 write requests answered 2xx · 31 untested · 11 enforced · 1 mixed errors
 
 'anon' got 2xx from privileged-looking endpoints (2)  [function-level authorization (OWASP API5)]
-  GET /rest/admin/application-configuration    ev_93  anon=[200] user=[200]
+  GET /rest/admin/application-configuration    ev_93, ev_311  anon=[200] user=[200]
     unknown: whether the low-role response was authorised or a leak · next: compare 'anon' and 'user' response bodies
 
 'anon' write requests answered 2xx (state change not shown) (2)  [function-level authorization (OWASP API5)]
@@ -61,7 +61,8 @@ Each divergence is named for the question it raises:
 | object reads | the low role read an object by id (a BOLA question) | ask for another account's id as the low role |
 | write requests answered 2xx | the low role sent POST/PUT/PATCH/DELETE and got a 2xx; whether anything was stored is not shown | confirm the design allows it, on a record you own |
 | untested | only the high role ever tried it | replay it as the low role |
-| enforced | only 401/403 for the low role (never a 2xx), 2xx for the high | the control every other replay is compared with |
+| enforced | every low-role response was 401/403, 2xx for the high | the control every other replay is compared with |
+| mixed errors | 401/403 and other errors (e.g. 500) for the low role, never a 2xx; 2xx for the high | replay it with the same input and see which response is stable |
 
 ---
 

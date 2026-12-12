@@ -229,6 +229,9 @@ def _session(args) -> int:
         worker.join(args.interval + 1)
     if recorder.error:
         print(ui.warn(f"recording stopped early: {recorder.error}"), file=sys.stderr)
+    if recorder.unfinished:
+        print(ui.warn(f"{recorder.unfinished} request(s) were still loading when the session ended "
+                      f"and are not recorded"), file=sys.stderr)
     live.flush()
     live.finish()
     if not live.saved:

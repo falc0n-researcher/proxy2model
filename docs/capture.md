@@ -104,7 +104,10 @@ that shows it and a safe next check:
 - **object reads**: the low role read an object by id. Ask for another account's id as the low role (BOLA).
 - **write requests answered 2xx**: the low role sent POST, PUT, PATCH or DELETE and got a 2xx. A 2xx does not show that anything was stored.
 - **untested**: only the high role tried it. Replay it as the low role.
-- **enforced**: only 401/403 for the low role (never a 2xx), 2xx for the high. The control to compare other replays with.
+- **enforced**: every low-role response was 401/403, 2xx for the high. The control to compare other replays with.
+- **mixed errors**: the low role got 401/403 and other errors (e.g. 500), never a 2xx, where the high role got 2xx. Not one consistent denial.
+
+Each entry cites one request for every status each role got, and only requests sent to that endpoint, never the script that names it.
 - **both got 2xx**: compare what each role was shown.
 
 `--json` gives all of it with a `headline` count per intent; long sections stop at 10 unless `--all`.

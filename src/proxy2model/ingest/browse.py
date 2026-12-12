@@ -42,6 +42,7 @@ class Recorder(threading.Thread):
         self.repeats_skipped = 0
         self.sockets: dict[tuple[str, str], _Rec] = {}     # WebSocket handshakes being recorded
         self.frames = 0
+        self.unfinished = 0                             # requests still loading when the session ended
         self.error: str | None = None
 
     def run(self) -> None:
@@ -58,13 +59,25 @@ class Recorder(threading.Thread):
                 if self.done and time.monotonic() - last > 0.5:
                     self._emit()
                     last = time.monotonic()
+            self._drain()
         except (ConnectionError, OSError):
             pass                                        # the browser was closed
         except Exception as e:                          # report, never take the session down with it
             self.error = f"{type(e).__name__}: {e}"
         finally:
+            self.unfinished = len(self.recs)
             self.ready.set()
             self._emit()
+
+    def _drain(self, quiet: float = 0.3, limit: float = 3.0) -> None:
+        """Asked to stop: handle what the browser already sent, so the last requests are not lost.
+        Stops after `quiet` seconds without an event, or `limit` seconds in all."""
+        end = time.monotonic() + limit
+        while time.monotonic() < end:
+            ev = self.cdp.next_event(quiet)
+            if ev is None:
+                return
+            self._on_event(ev)
 
     def _emit(self) -> None:
         items: list[Element] = []

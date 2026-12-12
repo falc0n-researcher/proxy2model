@@ -605,3 +605,37 @@ def test_cross_role_never_calls_one_endpoint_both_reached_and_enforced(tmp_path)
     assert not set(priv) & enforced
     assert priv["GET /api/admin/flags"]["outcome"]["reader"] == "mixed responses"
     assert r["enforced"][0]["outcome"] == {"reader": "access denied in capture (403)", "editor": "2xx observed"}
+
+
+def _two_roles(tmp_path, reader_statuses, path="/api/admin/settings"):
+    reader = export(tmp_path, [item(path=path, mime="JSON", status=s, resp_body="{}") for s in reader_statuses],
+                    "reader.xml")
+    editor = export(tmp_path, [item(path=path, mime="JSON", status=200, resp_body="{}")], "editor.xml")
+    out = str(tmp_path / "out")
+    assert main([editor, "-w", "t", "--role", "editor", "--out", out]) == 0
+    assert main([reader, "-w", "t", "--role", "reader", "--out", out]) == 0
+    m = from_dict(json.load(open(os.path.join(out, "t", "model.json"))))
+    return m, cross_role(m, "reader", "editor")
+
+
+def test_a_mixed_outcome_cites_the_request_behind_each_part_of_it(tmp_path):
+    # three 403s, then a 200: the 200 is what makes it "reached", so it must be cited
+    m, r = _two_roles(tmp_path, [403, 403, 403, 200])
+    entry = r["low_reached_privileged"][0]
+    assert entry["outcome"]["reader"] == "mixed responses"
+    meta = {e["id"]: e for e in m.evidence_log.meta()}
+    cited = {(meta[i]["role"], meta[i]["status"]) for i in entry["evidence"]}
+    assert {("reader", 200), ("reader", 403), ("editor", 200)} <= cited
+    assert meta[entry["evidence"][0]]["role"] == "reader"          # the low role's request leads
+
+
+def test_a_denial_mixed_with_server_errors_is_not_called_enforced(tmp_path):
+    m, r = _two_roles(tmp_path, [403, 500])
+    assert r["enforced"] == [] and r["low_reached_privileged"] == []
+    entry = r["low_mixed_errors"][0]
+    assert entry["outcome"]["reader"] == "mixed error responses"
+    meta = {e["id"]: e for e in m.evidence_log.meta()}
+    assert {meta[i]["status"] for i in entry["evidence"] if meta[i]["role"] == "reader"} == {403, 500}
+    (tmp_path / "b").mkdir()
+    _, only = _two_roles(tmp_path / "b", [403, 403])
+    assert [e["outcome"]["reader"] for e in only["enforced"]] == ["access denied in capture (403)"]

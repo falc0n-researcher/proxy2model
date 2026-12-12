@@ -106,7 +106,8 @@ def cmd_crossrole(args) -> int:
     lo, hi, h = args.low, args.high, result["headline"]
     print(f"{lo} vs {hi}: {h['low_reached_privileged']} privileged-looking answered 2xx · "
           f"{h['object_reads']} object reads to test · {h['low_writes']} write requests answered 2xx · "
-          f"{h['high_only']} untested · {h['enforced']} enforced\n")
+          f"{h['high_only']} untested · {h['enforced']} enforced"
+          + (f" · {h['low_mixed_errors']} mixed errors" if h['low_mixed_errors'] else "") + "\n")
 
     def show(title, items, limit=None):
         if not items:
@@ -129,6 +130,7 @@ def cmd_crossrole(args) -> int:
     show(f"'{lo}' write requests answered 2xx (state change not shown)", result["low_writes"])
     show(f"'{hi}' reached, '{lo}' never tried", result["high_only"], limit=None if args.all else 10)
     show(f"only 401/403 for '{lo}', 2xx for '{hi}'", result["enforced"])
+    show(f"401/403 and other errors for '{lo}', 2xx for '{hi}'", result["low_mixed_errors"])
     show("both roles got 2xx", result["shared_same_success"], limit=None if args.all else 10)
     print("Each is a hypothesis to verify in an authorised session, not a finding.")
     return 0

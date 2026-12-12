@@ -659,18 +659,32 @@ const PROMPT=[
 "4. WHAT STAYS UNCERTAIN — and why this capture cannot answer it.",
 ].join("\n");
 const METH=D.methodology||{};
+/* coverage for what this copy holds, not for the whole package: a list left out of a focused copy
+   is reported as left out (included 0), never as complete */
+function exportCov(obj,scope){
+  const all=(CTX.coverage||{}).sections||{}, sec={}, left=[];
+  Object.entries(all).forEach(([k,v])=>{
+    if(k in obj) sec[k]=v;
+    else {left.push(k); sec[k]={...v,included:0,omitted:v.total,complete:v.total===0,in_this_export:false};}
+  });
+  return {...(CTX.coverage||{}),sections:sec,
+    export:{scope,sections_left_out:left,
+      note:left.length?"a focused copy: the lists named in sections_left_out are not included as lists here; check the whole model before concluding anything about them":"the whole package"}};
+}
 function buildCopy(scope){
   let obj, note;
   if(scope==="methodology"){
     // a distinct prompt: turn the model + scaffold into a target-specific methodology
     const obj={app:CTX.app,scope:CTX.scope,shape:CTX.shape,plan_scaffold:METH.scaffold,
-      graph:CTX.graph,endpoints:CTX.endpoints,unknowns:CTX.unknowns,coverage:CTX.coverage,evidence:CTX.evidence};
+      graph:CTX.graph,endpoints:CTX.endpoints,unknowns:CTX.unknowns,evidence:CTX.evidence};
+    obj.coverage=exportCov(obj,scope);
     return [(METH.prompt||[]).join("\n"),"","MODEL AND SCAFFOLD (JSON):","```json",JSON.stringify(obj),"```"].join("\n");
   }
-  if(scope==="endpoints"){obj={app:CTX.app,scope:CTX.scope,endpoints:CTX.endpoints,coverage:CTX.coverage,evidence:CTX.evidence};note="endpoints and evidence only";}
-  else if(scope==="open"){obj={app:CTX.app,unknowns:CTX.unknowns,endpoints:CTX.endpoints,coverage:CTX.coverage,evidence:CTX.evidence};note="open questions, with endpoints for context";}
-  else if(scope==="graph"){obj={app:CTX.app,scope:CTX.scope,shape:CTX.shape,graph:CTX.graph,coverage:CTX.coverage,evidence:CTX.evidence};note="reasoning graph — adjacency and derived views";}
+  if(scope==="endpoints"){obj={app:CTX.app,scope:CTX.scope,endpoints:CTX.endpoints,evidence:CTX.evidence};note="endpoints and evidence only";}
+  else if(scope==="open"){obj={app:CTX.app,unknowns:CTX.unknowns,endpoints:CTX.endpoints,evidence:CTX.evidence};note="open questions, with endpoints for context";}
+  else if(scope==="graph"){obj={app:CTX.app,scope:CTX.scope,shape:CTX.shape,graph:CTX.graph,evidence:CTX.evidence};note="reasoning graph — adjacency and derived views";}
   else{obj=CTX;note="whole model";}
+  if(obj!==CTX) obj.coverage=exportCov(obj,scope);
   return [PROMPT,"",`MODEL (${note}, JSON):`,"```json",JSON.stringify(obj),"```"].join("\n");
 }
 function doCopy(scope,btn){

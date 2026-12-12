@@ -1079,6 +1079,8 @@ def outcome(statuses) -> str:
         return "mixed responses"
     if ok:
         return "2xx observed"
+    if denied and len(denied) < len(st):
+        return "mixed error responses"          # e.g. 403 and 500: not one consistent denial
     if denied and all(s == 401 for s in denied):
         return "authentication required or rejected (401)"
     if denied:
@@ -1093,6 +1095,7 @@ CROSS_ROLE_FAMILY = {
     "low_writes": "function-level authorization (OWASP API5)",
     "high_only": "untested authorization",
     "enforced": "a control: authorization held here",
+    "low_mixed_errors": "inconsistent handling: authorization unclear",
     "shared_same_success": "data exposure between roles (OWASP API3)",
 }
 _OBJECT_KEY = re.compile(r"\{(?:id|uuid|hash|code|token)\}")
@@ -1108,24 +1111,48 @@ def cross_role(m: Model, low: str, high: str) -> dict:
     low_writes               the low role sent a write request (POST, PUT, PATCH, DELETE) and got a 2xx.
                              A 2xx does not show that state changed; that needs checking.
     high_only                the high role reached it, the low role never tried: replay it.
-    enforced                 the low role got only 401/403 (never a 2xx) where the high role got
-                             2xx: the control to compare every other replay against.
+    enforced                 every low-role response was 401/403 where the high role got 2xx:
+                             the control to compare every other replay against.
+    low_mixed_errors         the low role got 401/403 and other errors (e.g. 500), never a 2xx, where
+                             the high role got 2xx: not one consistent denial.
 
     The same endpoint never lands in both low_reached_privileged and enforced. Every entry
-    carries `outcome`: what each role got, in words (e.g. "mixed responses").
+    carries `outcome`: what each role got, in words (e.g. "mixed responses"), and its `evidence`
+    cites one request for each distinct status each role got, so every outcome it reports is cited.
     shared_same_success      both roles got a 2xx: compare what each was shown.
 
     Each entry carries `family` (the authorization question), `unknown` and a safe `next` check.
     """
     high_only, low_priv, shared = [], [], []
-    objects, writes, enforced = [], [], []
-    ev_role = {e["id"]: e.get("role") for e in m.evidence_log.meta()}
+    objects, writes, enforced, mixed_err = [], [], [], []
+    meta = {e["id"]: e for e in m.evidence_log.meta()}
+    # the script that names an endpoint is evidence of the endpoint, not a request to it: never an outcome
+    code_refs: dict[str, set] = {}
+    for e in m.edges:
+        if e.type == "REFERENCES":
+            code_refs.setdefault(e.dst, set()).update(e.evidence)
 
-    def evs(node, prefer_role):
-        # cite the preferred role's requests when we have them, so a
-        # "low reached privileged" line never points at the high role's request
-        ids = [i for i in node.evidence if ev_role.get(i) == prefer_role]
-        return (ids or node.evidence)[:3]
+    def evs(node, first_role):
+        """One request per distinct status per role (first_role's first, so a "low reached privileged"
+        line leads with the low role's request), then more of first_role's up to three. Only requests
+        sent to this endpoint count: not the code that names it."""
+        method = (node.attrs.get("method") or "*").upper()
+        sent = [i for i in node.evidence if i in meta and i not in code_refs.get(node.id, ())
+                and (method == "*" or (meta[i].get("method") or "").upper() == method)]
+        out = []
+        for role in (first_role, low, high):
+            seen = set()
+            for i in sent:
+                if i in meta and meta[i].get("role") == role and meta[i].get("status") not in seen:
+                    seen.add(meta[i].get("status"))
+                    if i not in out:
+                        out.append(i)
+        for i in sent:
+            if len(out) >= 3:
+                break
+            if i not in out and meta[i].get("role") == first_role:
+                out.append(i)
+        return out or node.evidence[:3]
 
     for node in m.nodes.values():
         if node.type not in ("endpoint", "operation"):
@@ -1168,24 +1195,32 @@ def cross_role(m: Model, low: str, high: str) -> dict:
                                next=(f"as '{low}', request an id seen in '{high}' traffic" if rh else
                                      f"as '{low}', request an id that belongs to another test account")
                                     + "; another account's data coming back is the gap, a 403/404 is the control working"))
-        if rl and rh and high_ok and not low_ok and any(s in (401, 403) for s in sbr.get(low, [])):
+        low_st = [x for x in sbr.get(low, []) if isinstance(x, int) and x > 0]
+        if rl and rh and high_ok and not low_ok and low_st and any(x in (401, 403) for x in low_st) \
+                and not all(x in (401, 403) for x in low_st):
+            mixed_err.append(tag("low_mixed_errors",
+                                 unknown=f"why '{low}' got both a denial and other errors ({', '.join(map(str, sorted(set(low_st))))})",
+                                 next=f"replay as '{low}' with the same input and see which response is stable"))
+        elif rl and rh and high_ok and not low_ok and low_st and all(x in (401, 403) for x in low_st):
             enforced.append(tag("enforced",
                                 unknown="whether every route to this data is guarded the same way",
                                 next=f"use this '{low}' response as the denial to compare other replays with"))
     key = lambda e: e["endpoint"]
-    for xs in (high_only, low_priv, shared, objects, writes, enforced):
+    for xs in (high_only, low_priv, shared, objects, writes, enforced, mixed_err):
         xs.sort(key=key)
     return {"low": low, "high": high,
             "roles_present": sorted(m.roles),
             "surface": low_priv + high_only,
             "headline": {"low_reached_privileged": len(low_priv), "object_reads": len(objects),
                          "low_writes": len(writes), "high_only": len(high_only),
-                         "enforced": len(enforced), "shared_same_success": len(shared)},
+                         "enforced": len(enforced), "low_mixed_errors": len(mixed_err),
+                         "shared_same_success": len(shared)},
             "low_reached_privileged": low_priv,
             "object_reads": objects,
             "low_writes": writes,
             "high_only": high_only,
             "enforced": enforced,
+            "low_mixed_errors": mixed_err,
             "shared_same_success": shared}
 
 
