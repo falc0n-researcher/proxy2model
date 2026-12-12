@@ -18,6 +18,7 @@ HOME = """<!doctype html><html><head><title>spa</title></head><body>
 <button id="more">Load more</button>
 <button id="out">Log out</button><button id="del">Delete account</button>
 <button id="reset">Reset</button>
+<a id="share" target="_blank">Share</a><button id="pop">Open in a new window</button>
 <form id="sub"><input name="email" type="email"><button type="submit">Subscribe</button></form>
 <form id="pw"><input name="u"><input name="p" type="password"><button type="submit">Sign in</button></form>
 <script src="/app.js"></script></body></html>"""
@@ -42,6 +43,9 @@ document.getElementById('del').onclick = () => api('/api/delete', {method: 'DELE
 document.getElementById('reset').onclick = () => { if (confirm('really?')) api('/api/reset', {method: 'POST'}); };
 document.getElementById('sub').onsubmit = e => { e.preventDefault(); api('/api/subscribe', {method: 'POST', body: new FormData(e.target)}); };
 document.getElementById('pw').onsubmit = e => { e.preventDefault(); api('/api/signin', {method: 'POST', body: '{}'}); };
+// links and windows to another site: the crawl must not load them (the server logs any request)
+document.getElementById('share').href = 'http://localhost:%PORT%/popup-link';
+document.getElementById('pop').onclick = () => window.open('http://localhost:%PORT%/popup-open');
 render();
 """
 
@@ -202,3 +206,11 @@ def test_asset_cap_leaves_budget_for_pages_on_an_image_heavy_site(base, monkeypa
     assert not c2._allow(base + "/c.png", "GET", "Image")      # third image: over the cap
     assert c2.stats["blocked_asset_cap"] == 1
     assert c2._allow(base + "/x.js", "GET", "Script")           # non-asset types are never capped
+
+
+def test_tabs_the_app_opens_to_another_site_load_nothing(full):
+    res, log = full
+    assert not [e for e in log if e["p"].startswith("/popup-")]      # nothing reached the other "site"
+    assert res.stats["tabs_closed"] == 0                              # none even opened: blocked at the source
+    assert ("GET", "/api/more") in seen() or ("GET", "/api/more") in {(e["m"], e["p"]) for e in log}
+

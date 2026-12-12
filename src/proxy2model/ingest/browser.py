@@ -277,7 +277,8 @@ class CDP:
                     raise RuntimeError(f"{method}: {m['error'].get('message')}")
                 return m.get("result", {})
             if "method" in m:
-                if self.urgent and m["method"] in ("Fetch.requestPaused", "Page.javascriptDialogOpening"):
+                if self.urgent and m["method"] in ("Fetch.requestPaused", "Page.javascriptDialogOpening",
+                                                   "Target.attachedToTarget"):
                     self.urgent(m)
                 else:
                     self.events.append(m)
@@ -467,6 +468,20 @@ def rec_to_item(rec: _Rec, in_scope) -> Element | None:
     return item
 
 
+_NO_NEW_WINDOWS = r"""
+(() => {
+  try { window.open = function () { return null; }; } catch (e) {}
+  const stop = ev => {
+    const el = ev.target && ev.target.closest && ev.target.closest('a[target],area[target],form[target]');
+    if (el && !/^_(self|top|parent)?$/i.test(el.getAttribute('target') || '')) ev.preventDefault();
+  };
+  document.addEventListener('click', stop, true);
+  document.addEventListener('auxclick', stop, true);
+  document.addEventListener('submit', stop, true);
+})();
+"""
+
+
 class BrowserCrawler(Crawler):
     """Crawl with a real browser; fall back to nothing silently (see make_crawler)."""
 
@@ -489,8 +504,9 @@ class BrowserCrawler(Crawler):
         self._heavy_assets = 0
         self.stats.update({"browser": True, "clicks": 0, "forms_submitted": 0, "states": 0,
                            "blocked_scope": 0, "blocked_unsafe": 0, "blocked_method": 0, "dialogs_dismissed": 0,
-                           "blocked_asset_cap": 0})
+                           "blocked_asset_cap": 0, "tabs_closed": 0})
         self._deadline = time.monotonic() + (cfg.max_seconds if cfg.max_seconds else 10 ** 9)
+        self._before: set[str] = set()                   # tabs open before the crawl started
         self._journey_active = False                     # a scripted step is deliberate: no "looks destructive" filter
         self.screenshot: bytes | None = None
         self._scripts: list[tuple[str, str]] = []        # (url, text) of JS/HTML bodies, for the static pass
@@ -502,7 +518,9 @@ class BrowserCrawler(Crawler):
             self.cdp.urgent = self._handle
             return
         self.tmp = throwaway_profile("b2m-chrome-")
-        extra = ["--window-size=1366,900", "--disable-popup-blocking"]
+        # the crawl's own Chrome opens no new tab or window at all: a popup's first request can leave
+        # before any DevTools hold reaches it, so blocking it at the source is the only sure way
+        extra = ["--window-size=1366,900", "--block-new-web-contents"]
         if self.cfg.insecure:
             extra.append("--ignore-certificate-errors")
         self.proc, url = launch_chrome(self.chrome, self.tmp, extra, headless=not self.cfg.headful)
@@ -561,6 +579,15 @@ class BrowserCrawler(Crawler):
                 pass
         tid = self.target = c.call("Target.createTarget", {"url": "about:blank", "background": True})["targetId"]
         self.session = c.call("Target.attachToTarget", {"targetId": tid, "flatten": True})["sessionId"]
+        # A tab the app opens (target=_blank, window.open, a share button) is a new target the scope
+        # check on this tab never sees. Hold every new tab before it loads anything (see _new_tab).
+        # tabs open before the crawl (Chrome's first blank tab, or someone's own) are not the crawl's
+        self._before = {t["targetId"] for t in c.call("Target.getTargets").get("targetInfos", [])}
+        auto = {"autoAttach": True, "waitForDebuggerOnStart": True, "flatten": True}
+        try:
+            c.call("Target.setAutoAttach", {**auto, "filter": [{"type": "page", "exclude": False}]})
+        except RuntimeError:
+            c.call("Target.setAutoAttach", auto)          # an older Chrome without target filters
         for dom in ("Page", "Network", "Runtime"):
             self._page(f"{dom}.enable")
         self._page("Network.setCacheDisabled", {"cacheDisabled": True})
@@ -576,6 +603,9 @@ class BrowserCrawler(Crawler):
             tok = self.headers[self.cfg.auth_header].split(" ", 1)[-1]
             inject[self.cfg.auth_storage] = tok
             self._page("Network.setCookie", {"name": self.cfg.auth_storage, "value": tok, "url": origin})
+        # in the crawl's tab, nothing opens a new tab or window (the crawl follows a link's address
+        # itself); this matters most in someone's own browser, where launch flags cannot be set
+        self._page("Page.addScriptToEvaluateOnNewDocument", {"source": _NO_NEW_WINDOWS})
         if inject:
             js = "try{" + ";".join(f"localStorage.setItem({json.dumps(k)},{json.dumps(v)})"
                                    for k, v in inject.items()) + "}catch(e){}"
@@ -605,9 +635,37 @@ class BrowserCrawler(Crawler):
             self._heavy_assets += 1
         return True
 
+    def _new_tab(self, p: dict) -> None:
+        """A new tab, held before it loads anything. One the crawl opened is closed unloaded, so a
+        link to another site sends nothing; in someone's own browser (`attach`), their tabs go on."""
+        info, child = p.get("targetInfo") or {}, p.get("sessionId")
+        tid = info.get("targetId")
+        if tid == self.target or child == self.session:
+            return                                      # the crawl's own tab, reported again: keep it
+        try:
+            if info.get("type") not in ("page", None) or tid in self._before:
+                pass
+            elif not self.attach or info.get("openerId") == self.target:
+                # hold every request it makes (never answered, so never sent), let it run so the page
+                # that opened it is not frozen with it, then close it
+                self.cdp.call("Fetch.enable", {"patterns": [{"urlPattern": "*"}]}, child, 5)
+                if p.get("waitingForDebugger"):
+                    self.cdp.call("Runtime.runIfWaitingForDebugger", {}, child, 5)
+                self.cdp.call("Target.closeTarget", {"targetId": tid}, timeout=5)
+                self.stats["tabs_closed"] += 1
+                return
+            if p.get("waitingForDebugger"):
+                self.cdp.call("Runtime.runIfWaitingForDebugger", {}, child, 5)
+            self.cdp.call("Target.detachFromTarget", {"sessionId": child}, timeout=5)
+        except (RuntimeError, TimeoutError):
+            pass
+
     def _handle(self, ev: dict) -> None:
         m, p = ev["method"], ev.get("params", {})
         sid = ev.get("sessionId")
+        if m == "Target.attachedToTarget":
+            self._new_tab(p)
+            return
         if sid and sid != self.session:
             return
         if m == "Fetch.requestPaused":

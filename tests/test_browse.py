@@ -132,6 +132,7 @@ def test_active_crawls_beside_the_user(base, tmp_path, monkeypatch):
     assert "/api/secret" in json.dumps(model)                         # reached by the crawl, not the user
     assert not any(e["p"].startswith(("/api/logout", "/api/delete")) for e in App.log)
     assert not any(e["m"] != "GET" for e in App.log)                 # it shares the login: GET only by default
+    assert not [e for e in App.log if e["p"].startswith("/popup-")]     # the crawl tab opened no other site
 
 
 def test_keep_login_keeps_the_profile_outside_the_output(base, tmp_path, monkeypatch):

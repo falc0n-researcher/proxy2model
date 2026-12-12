@@ -449,7 +449,7 @@ def cmd_crawl(args) -> int:
               f"{st['forms_submitted']} forms submitted, blocked before sending: "
               f"{st['blocked_scope']} out of scope, {st['blocked_unsafe']} unsafe-looking, "
               f"{st['blocked_method']} non-GET (read-only), {st.get('blocked_asset_cap', 0)} over the asset cap, "
-              f"{st['dialogs_dismissed']} dialogs dismissed",
+              f"{st['dialogs_dismissed']} dialogs dismissed, {st.get('tabs_closed', 0)} new tabs closed before loading",
               file=sys.stderr)
     if st["js_refs_not_requested"]:
         print(f"crawl: {st['js_refs_not_requested']} code reference(s) name a non-GET method "

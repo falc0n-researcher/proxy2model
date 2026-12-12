@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **crawl stayed in scope only in its own tab.** A link or button that opens a new tab (share and social
+  links, `window.open`) loaded the other site in full: crawling OWASP Juice Shop opened x.com, Reddit,
+  YouTube and others, while the summary reported 4 requests blocked. The crawl's own Chrome now opens no new
+  tab or window at all, the crawl tab cannot open one (which also covers `browse --active` in your own
+  browser), and any tab it opens anyway is held and closed before it loads. The summary counts those tabs.
+
 ## 2.2.2
 
 Evidence fixes from the second external review. Compatible with 2.2.1: every command, option and field is
