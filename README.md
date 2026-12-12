@@ -9,11 +9,16 @@
 
 ### `//` the instrument
 
-**Every claim cites the request that proves it, and the model names what the capture could not see.**
-proxy2model turns the traffic you already capture into a model of the web app: its endpoints, pages,
-parameters and roles. It compares what each role reached and hands an AI cited evidence instead of
-raw traffic. It does not scan or attack, and it never calls anything a vulnerability: it gives
-hypotheses and the next safe check.
+**Understand more. Review less.**
+
+Transform captured web traffic into a searchable application model, discover unexplored functionality
+and give AI focused, evidence-backed context for security research.
+
+proxy2model reads the traffic you already capture and models the app: its endpoints, pages, parameters
+and roles. Ask it questions, see what the client code names but nobody called and what each role
+reached, and hand an AI a compact package instead of raw traffic. Every claim cites the request that
+proves it, and the model names what the capture could not see. It does not scan or attack, and it never
+calls anything a vulnerability: it gives hypotheses and the next safe check.
 
 [![pypi](https://img.shields.io/pypi/v/proxy2model?style=flat-square&labelColor=0b0a08&color=e85002)](https://pypi.org/project/proxy2model/)
 [![tests](https://img.shields.io/github/actions/workflow/status/falc0n-researcher/proxy2model/ci.yml?branch=main&style=flat-square&label=tests&labelColor=0b0a08&color=ded2c0)](https://github.com/falc0n-researcher/proxy2model/actions/workflows/ci.yml)

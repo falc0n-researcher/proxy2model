@@ -1,4 +1,5 @@
-"""proxy2model — turn captured proxy traffic into an evidence-backed web-app model."""
+"""proxy2model — understand more, review less. Captured web traffic in, a searchable, evidence-backed model of
+the application out."""
 __version__ = "2.2.0"
 
 import os as _os

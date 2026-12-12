@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "proxy2model"
 dynamic = ["version"]
-description = "Turn captured proxy traffic into an evidence-backed model of a web app."
+description = "Understand more. Review less. Transform captured web traffic into a searchable application model, discover unexplored functionality and give AI focused, evidence-backed context for security research."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"

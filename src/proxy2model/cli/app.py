@@ -41,7 +41,7 @@ MORE = ["export-v1", "cross-role", "builds", "watch", "q", "graph", "gaps", "cha
 def overview() -> str:
     """The top-level help: the everyday commands, then the rest on one line."""
     w = max(len(c) for c, _ in COMMANDS)
-    out = [ui.title(__version__), "Captured proxy traffic in, an evidence-backed model of the web app out.", "",
+    out = [ui.title(__version__), "Understand more. Review less. Captured web traffic in, a searchable model of the app out.", "",
            f"{ui.style('usage', 'dim')}  proxy2model <command> [options]",
            f"       proxy2model FILE ...     {ui.style('same as build FILE', 'dim')}", ""]
     out += [f"  {c.ljust(w)}   {d}" for c, d in COMMANDS]
@@ -87,7 +87,8 @@ def main(argv=None) -> int:
 def _main(argv=None) -> int:
     p = argparse.ArgumentParser(
         prog="proxy2model",
-        description="Turn captured proxy traffic (Burp, Caido, HAR, Logger++) into an evidence-backed web-app model.",
+        description="Understand more, review less: turn captured web traffic (Burp, Caido, HAR, Logger++) into a "
+                    "searchable, evidence-backed model of the application.",
     )
     p.add_argument("--version", action="version", version=f"proxy2model {__version__}")
     p.set_defaults(func=None)
