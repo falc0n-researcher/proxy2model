@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 2.3.0
+
+A historical attack surface from public web archives, a crawl that submits forms on single-page apps and
+spends its budget on new ground, and a crawl that stays on the target in every tab. Compatible with 2.2.2:
+every command, option and field is kept. Defaults that changed are listed under Changed.
 
 ### Added
 

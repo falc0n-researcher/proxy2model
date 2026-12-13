@@ -1,6 +1,6 @@
 {
   "tool": "proxy2model",
-  "version": "2.2.2",
+  "version": "2.3.0",
   "schema": 1,
   "app": "shop",
   "scope": [
