@@ -18,8 +18,12 @@ HOME = """<!doctype html><html><head><title>spa</title></head><body>
 <button id="more">Load more</button>
 <button id="out">Log out</button><button id="del">Delete account</button>
 <button id="reset">Reset</button>
+<input id="q" type="text" placeholder="Search">
 <a id="share" target="_blank">Share</a><button id="pop">Open in a new window</button>
 <form id="sub"><input name="email" type="email"><button type="submit">Subscribe</button></form>
+<form id="addr" novalidate><input name="zip" pattern="[0-9]{5}" required>
+<input name="mobile" type="number" min="1000000" required><textarea name="street" minlength="10" required></textarea>
+<button type="submit" disabled>Submit</button></form>
 <form id="pw"><input name="u"><input name="p" type="password"><button type="submit">Sign in</button></form>
 <script src="/app.js"></script></body></html>"""
 
@@ -42,12 +46,27 @@ document.getElementById('out').onclick = () => api('/api/logout', {method: 'POST
 document.getElementById('del').onclick = () => api('/api/delete', {method: 'DELETE'});
 document.getElementById('reset').onclick = () => { if (confirm('really?')) api('/api/reset', {method: 'POST'}); };
 document.getElementById('sub').onsubmit = e => { e.preventDefault(); api('/api/subscribe', {method: 'POST', body: new FormData(e.target)}); };
+// like an Angular form: the button stays disabled until every field is valid; a search leaves the page
+const addr = document.getElementById('addr');
+addr.oninput = () => { addr.querySelector('button').disabled = !addr.checkValidity(); };
+addr.onsubmit = e => { e.preventDefault(); api('/api/address', {method: 'POST', body: new URLSearchParams(new FormData(addr))}); };
+document.getElementById('q').onkeydown = e => { if (e.key === 'Enter') location.hash = '#/search?q=' + encodeURIComponent(e.target.value); };
 document.getElementById('pw').onsubmit = e => { e.preventDefault(); api('/api/signin', {method: 'POST', body: '{}'}); };
 // links and windows to another site: the crawl must not load them (the server logs any request)
 document.getElementById('share').href = 'http://localhost:%PORT%/popup-link';
 document.getElementById('pop').onclick = () => window.open('http://localhost:%PORT%/popup-open');
 render();
 """
+
+
+CARDS = """<!doctype html><html><body><div id="list"></div><button id="export">Export</button><script>
+const list = document.getElementById('list');
+for (let n = 1; n <= 12; n++) {
+  const c = document.createElement('div'); c.className = 'card mat-card'; c.setAttribute('role', 'button');
+  c.textContent = 'Product ' + n; c.onclick = () => fetch('/api/card/' + n); list.appendChild(c);
+}
+document.getElementById('export').onclick = () => fetch('/api/export');
+</script></body></html>"""
 
 
 class App(BaseHTTPRequestHandler):
@@ -75,6 +94,8 @@ class App(BaseHTTPRequestHandler):
         self._rec()
         if self.path == "/":
             self._send(HOME)
+        elif self.path == "/cards":
+            self._send(CARDS)
         elif self.path == "/app.js":
             self._send(APP_JS.replace("%PORT%", str(self.server.server_address[1])), "application/javascript")
         elif self.path.startswith("/api/"):
@@ -143,6 +164,18 @@ def test_fills_and_submits_safe_forms_but_never_a_password_form(full):
     assert ("POST", "/api/signin") not in got
     sub = next(e for e in log if e["p"] == "/api/subscribe")
     assert b"test@example.invalid" in sub["body"]
+
+
+def test_fills_a_validated_form_so_its_disabled_button_enables(full):
+    # values the fields accept (pattern, min, minlength), and the form before the search box leaves the page
+    res, log = full
+    posts = [e for e in log if e["m"] == "POST" and e["p"] == "/api/address"]
+    assert posts, "the validated form was never submitted"
+    from urllib.parse import parse_qs
+    body = parse_qs(posts[0]["body"].decode())
+    assert len(body["zip"][0]) == 5 and body["zip"][0].isdigit()
+    assert int(body["mobile"][0]) >= 1000000 and len(body["street"][0]) >= 10
+    assert res.stats["forms_submitted"] >= 2
 
 
 def test_never_clicks_destructive_controls_and_dismisses_dialogs(full):
@@ -214,3 +247,14 @@ def test_tabs_the_app_opens_to_another_site_load_nothing(full):
     assert res.stats["tabs_closed"] == 0                              # none even opened: blocked at the source
     assert ("GET", "/api/more") in seen() or ("GET", "/api/more") in {(e["m"], e["p"]) for e in log}
 
+
+def test_look_alike_controls_that_find_nothing_new_are_not_all_clicked(base):
+    # twelve product cards, each opening the same /api/card/{id}: a few are enough, and the budget goes on
+    # the control after them
+    App.log = []
+    res = make_crawler(CrawlConfig(start=base + "/cards", progress=False, max_seconds=60, delay=0,
+                                   browser="on")).run()
+    cards = [e for e in App.log if e["p"].startswith("/api/card/")]
+    assert 2 <= len(cards) <= 5
+    assert res.stats["clicks_skipped_dull"] >= 7
+    assert ("GET", "/api/export") in seen()

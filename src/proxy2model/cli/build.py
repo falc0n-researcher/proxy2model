@@ -28,10 +28,23 @@ from .common import (
 )
 
 
+def _name_from_url(url: str) -> str:
+    from urllib.parse import urlsplit
+    from .browse import _bare
+    from ..core.domains import registrable_domain
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        host = ""
+    return "app" if not host or _bare(host) else (registrable_domain(host) or host).split(".")[0] or "app"
+
+
 def _claimed(fn):
     """Run a build command with its output folder claimed: one build at a time, and what a stopped one left is
     cleared first. The claim stays only if the build stopped after graph.db took the new build."""
     def run(args) -> int:
+        if not args.webapp:                   # crawl, as browse names it: shop.example.co.uk -> example
+            args.webapp = _name_from_url(getattr(args, "url", "") or "")
         outdir = os.path.join(args.out, args.webapp)
         try:
             os.makedirs(outdir, exist_ok=True)
@@ -435,6 +448,17 @@ def cmd_crawl(args) -> int:
             raise
         print("crawl: interrupted; building from what was fetched", file=sys.stderr)
         res = crawl_mod.CrawlResult(crawler.items, crawler.stats, crawler.forms, crawler.scope)
+    except (ConnectionError, RuntimeError, TimeoutError, OSError) as e:
+        # Chrome crashed, was closed, or could not start: no traceback; keep what was fetched
+        what = "the browser stopped" if browser_mode else "the crawl stopped"
+        if not crawler.items:
+            print(f"crawl: {what} before anything was fetched ({e})", file=sys.stderr)
+            if browser_mode:
+                print("crawl: try --headful to watch it, or --browser off for the static crawler", file=sys.stderr)
+            return 2
+        print(f"crawl: {what} ({e}); building from the {len(crawler.items)} requests fetched so far",
+              file=sys.stderr)
+        res = crawl_mod.CrawlResult(crawler.items, crawler.stats, crawler.forms, crawler.scope)
     st = res.stats
     print(f"crawl: {st['requests']} requests ({st['pages']} pages, {st['assets']} assets, "
           f"{st['js_probes']} API/code calls) · {st['forms_found']} forms · "
@@ -449,7 +473,8 @@ def cmd_crawl(args) -> int:
               f"{st['forms_submitted']} forms submitted, blocked before sending: "
               f"{st['blocked_scope']} out of scope, {st['blocked_unsafe']} unsafe-looking, "
               f"{st['blocked_method']} non-GET (read-only), {st.get('blocked_asset_cap', 0)} over the asset cap, "
-              f"{st['dialogs_dismissed']} dialogs dismissed, {st.get('tabs_closed', 0)} new tabs closed before loading",
+              f"{st['dialogs_dismissed']} dialogs dismissed, {st.get('tabs_closed', 0)} new tabs closed before loading, "
+              f"{st.get('clicks_skipped_dull', 0)} look-alike clicks skipped",
               file=sys.stderr)
     if st["js_refs_not_requested"]:
         print(f"crawl: {st['js_refs_not_requested']} code reference(s) name a non-GET method "

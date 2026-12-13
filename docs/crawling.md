@@ -9,7 +9,7 @@ proxy2model crawl https://shop.example.com/ -w shop --yes --role user \
 proxy2model cross-role shop --low anon --high user
 ```
 
-Traffic passes through the same parser and redaction as an export, in memory. Nothing raw is written; `--save-xml` is an opt-in raw export. Defaults are 3,000 requests, depth 12 and 25 clicks per page state. Tune with `--max-requests` (0 removes the cap), `--max-seconds`, `--max-clicks`, `--depth`, `--per-template-cap`, `--threads` and `--delay`.
+Traffic passes through the same parser and redaction as an export, in memory. Nothing raw is written; `--save-xml` is an opt-in raw export. Defaults are 3,000 requests, 10 minutes, depth 12 and 25 clicks per page state; the model is named after the domain (`shop` for shop.example.com, `app` for an IP address or localhost) unless `-w` names it. When a limit is reached, or Chrome stops, the crawl builds from what it fetched. Forms are filled with values each field accepts (its own pattern, length and range), so a Submit button the app keeps disabled until the form is valid becomes clickable; a form whose Submit stays disabled is left alone. A click that finds nothing new (no new request, route or link) is not repeated on other pages, and after three such clicks on look-alike elements (product cards, table rows) the rest of that kind are skipped. Tune with `--max-requests` (0 removes the cap), `--max-seconds`, `--max-clicks`, `--depth`, `--per-template-cap`, `--threads` and `--delay`.
 
 ---
 

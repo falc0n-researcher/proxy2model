@@ -110,3 +110,12 @@ def test_a_millisecond_timestamp_is_not_a_card_number():
     from proxy2model.ingest.redact import redact_value_patterns
     assert redact_value_patterns("t=1760208000008")[0] == "t=1760208000008"      # luhn-valid by chance
     assert "REDACTED:card" in redact_value_patterns("pan 4111 1111 1111 1111")[0]
+
+
+def test_ids_the_client_never_had_join_the_real_endpoint():
+    # `/api/Cards/null` is the app calling /api/Cards/{id} before it had the id, not an endpoint of its own
+    from proxy2model.ingest.redact import template_path
+    for raw in ("/api/Addresss/null", "/api/Cards/undefined", "/rest/basket/NaN", "/api/Cards/[object Object]"):
+        assert template_path(raw).endswith("/{id}"), raw
+    assert template_path("/null") == "/null"                 # a path of its own, not an id
+    assert template_path("/api/nullable") == "/api/nullable"

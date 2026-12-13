@@ -239,3 +239,38 @@ def test_crawl_roles_merge_like_burp_role_builds(server, tmp_path):
     c = bql.connect(os.path.join(out, "app", "graph.db"))
     roles = {r["role"] for r in bql.run_query(c, "sql SELECT DISTINCT role FROM exchanges").rows}
     assert {"anon", "user"} <= roles
+
+
+def test_a_browser_that_dies_mid_crawl_keeps_what_was_fetched(server, tmp_path, capsys, monkeypatch):
+    # Chrome crashing or being closed is a line on stderr and a model from what was fetched, not a traceback
+    import proxy2model.ingest.crawl as crawl_mod
+    real = crawl_mod.make_crawler
+
+    def dying(cfg):
+        c = real(cfg)
+
+        def run():
+            c.items.extend(crawl_mod.Crawler(cfg).run().items)
+            raise ConnectionError("DevTools connection closed")
+        c.run = run
+        return c
+    monkeypatch.setattr(crawl_mod, "make_crawler", dying)
+    rc = main(["crawl", server + "/", "-w", "t", "--yes", "--delay", "0", "--browser", "off", "--out", str(tmp_path)])
+    err = capsys.readouterr().err
+    assert rc == 0 and "stopped (DevTools connection closed)" in err and "Traceback" not in err
+    assert (tmp_path / "t" / "model.json").exists()
+
+    def dead(cfg):
+        c = real(cfg)
+        c.run = lambda: (_ for _ in ()).throw(RuntimeError("Chrome exited before DevTools came up"))
+        return c
+    monkeypatch.setattr(crawl_mod, "make_crawler", dead)
+    assert main(["crawl", server + "/", "-w", "u", "--yes", "--browser", "off", "--out", str(tmp_path)]) == 2
+    assert "before anything was fetched (Chrome exited" in capsys.readouterr().err
+
+
+def test_crawl_names_the_model_after_the_domain_as_browse_does():
+    from proxy2model.cli.build import _name_from_url
+    assert _name_from_url("https://shop.example.co.uk/") == "example"
+    assert _name_from_url("https://juice-shop.herokuapp.com/") == "juice-shop"
+    assert _name_from_url("http://127.0.0.1:3000/") == _name_from_url("http://localhost/") == "app"

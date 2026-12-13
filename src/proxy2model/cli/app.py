@@ -145,8 +145,9 @@ def _main(argv=None) -> int:
                                       "no proxy needed; authorized targets only")
     cw.add_argument("url", help="start URL, e.g. https://shop.example.com/")
     cw.add_argument("--yes", action="store_true", help="confirm you are authorized to test this target")
-    cw.add_argument("--webapp", "-w", default="app", type=_name("--webapp"),
-                    help="name for this app's model (default: app)")
+    cw.add_argument("--webapp", "-w", type=_name("--webapp"),
+                    help="name for this app's model (default: from the domain, as browse does; "
+                         "'app' for an IP address or localhost)")
     cw.add_argument("--role", type=_name("--role"),
                     help="tag this crawl with a role; crawls into the same --out/--webapp merge")
     cw.add_argument("--fresh", action="store_true", help="discard previously merged role inputs first")
@@ -161,8 +162,11 @@ def _main(argv=None) -> int:
                     help="browser mode: cap on image/font/media loads (0 = no cap), so they don't "
                          "starve page and API budget on an asset-heavy site (default: 2000)")
     cw.add_argument("--depth", type=int, default=12, help="link depth from the start page (default: 12)")
-    cw.add_argument("--max-seconds", type=float, default=0, metavar="SEC",
-                    help="wall-clock limit for the whole crawl; 0 = none")
+    cw.add_argument("--max-seconds", type=float, default=600, metavar="SEC",
+                    help="wall-clock limit for the whole crawl; it then builds from what it has "
+                         "(default: 600; 0 = none)")
+    cw.add_argument("--no-open", dest="open", action="store_false",
+                    help="accepted for the same command line as browse; crawl never opens the report")
     cw.add_argument("--delay", type=float, default=0.1, metavar="SEC",
                     help="static mode: minimum seconds between requests (default: 0.1)")
     cw.add_argument("--threads", type=int, default=4, help="static mode: parallel fetches, 1-8 (default: 4)")
@@ -323,7 +327,8 @@ def _main(argv=None) -> int:
     bw.add_argument("--no-open", dest="open", action="store_false", help="do not open the report when done")
     bw.add_argument("--max-requests", type=int, default=3000, metavar="N",
                     help="active crawl: stop after N requests (default: 3000; 0 = no limit)")
-    bw.add_argument("--max-seconds", type=float, default=0, metavar="SEC", help="active crawl: time limit")
+    bw.add_argument("--max-seconds", type=float, default=600, metavar="SEC",
+                    help="active crawl: time limit (default: 600; 0 = none)")
     bw.add_argument("--chrome", metavar="PATH", help="the Chrome/Chromium/Edge/Brave to use (default: found)")
     bw.add_argument("--insecure", action="store_true", help="accept invalid TLS certificates")
     bw.add_argument("--headless", action="store_true", help=argparse.SUPPRESS)       # tests

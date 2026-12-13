@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Changed
+
+- **crawl names the model after the domain** (`-w` defaults to `shop` for shop.example.com, as `browse`
+  does; still `app` for an IP address or localhost) and accepts `--no-open` like `browse`.
+- **crawl and `browse --active` stop after 10 minutes by default** and build from what they have
+  (`--max-seconds 0` removes the limit).
+
 ### Fixed
 
 - **crawl stayed in scope only in its own tab.** A link or button that opens a new tab (share and social
@@ -9,6 +16,20 @@
   YouTube and others, while the summary reported 4 requests blocked. The crawl's own Chrome now opens no new
   tab or window at all, the crawl tab cannot open one (which also covers `browse --active` in your own
   browser), and any tab it opens anyway is held and closed before it loads. The summary counts those tabs.
+- **crawl submitted no forms on single-page apps.** On OWASP Juice Shop 0 of 69 forms were sent: the app keeps
+  Submit disabled until every field validates, the filler's values did not (a 5-digit zip, a minimum length,
+  a number's `min`), and pressing Enter in the search box first had already left the page. Fields now get
+  values that meet their own pattern, length and range and pass the app's validation, forms are submitted
+  through their own button before the search box is tried, and a form whose Submit stays disabled is left
+  alone rather than forced. The contact, complaint and address forms now send their POSTs.
+- **crawl spent its budget on look-alike clicks.** Each product card was clicked on every listing page
+  (`GET /api/Products/{id}` 287 times in one run). A click that finds no new request, route or link is not
+  repeated elsewhere, and after three on look-alike elements the rest of that kind are skipped; the summary
+  counts them.
+- **`/api/Cards/null` and the like were endpoints of their own.** A `null`, `undefined`, `NaN` or
+  `[object Object]` path segment (an id the client never had) now joins the `{id}` endpoint it was meant for.
+- **A Chrome that crashes or is closed mid-crawl** printed a traceback. The crawl now says so in one line and
+  builds from what it fetched; if nothing was fetched it exits 2 with a hint.
 
 ## 2.2.2
 

@@ -338,8 +338,14 @@ _CLICKABLES_JS = r"""
     if (e.closest('form') && e.closest('form').querySelector('input[type=password]')) return;
     if (e.disabled || e.getAttribute('aria-disabled') === 'true') return;
     const r = e.getBoundingClientRect();
-    out.push({ i, sig: e.tagName + '|' + t + '|' + (e.getAttribute('routerlink') || e.getAttribute('href') || '') +
-                         '|' + Math.round(r.x / 40) + ',' + Math.round(r.y / 40) });
+    const ctl = e.tagName + '|' + t + '|' + (e.getAttribute('routerlink') || e.getAttribute('href') || '');
+    // the kind of element, without its text or position: product cards, table rows, list items look alike
+    const cls = n => (n && typeof n.className === 'string' ? n.className : '').replace(/[0-9]+/g, '')
+                      .split(/\s+/).filter(c => c && !/^(ng-|cdk-|mat-focus|mat-mdc-focus|active|selected|hover)/.test(c))
+                      .sort().join('.');
+    const p = e.parentElement, g = p && p.parentElement;
+    const shape = [e, p, g].map(n => n ? n.tagName + '.' + cls(n) : '').join('>') + '|' + (e.getAttribute('role') || '');
+    out.push({ i, ctl, shape, sig: ctl + '|' + Math.round(r.x / 40) + ',' + Math.round(r.y / 40) });
   });
   return out;
 })()
@@ -353,30 +359,84 @@ def _click_js(i: int) -> str:
 
 _FILL_JS = r"""
 (() => {
+  // fill empty fields with values the page itself accepts: the field's own min, pattern and length limits
+  // first, then the app's validation (Angular marks a rejected field ng-invalid); never a password field
   const filled = [];
-  const val = t => ({email:'test@example.invalid', number:'1', tel:'5550100', url:'https://example.invalid/',
-                     date:'2030-01-01', search:'a', text:'test'})[t] || 'test';
+  const by = (e, t) => {
+    const h = ((e.name || '') + ' ' + (e.id || '') + ' ' + (e.getAttribute('formcontrolname') || '') + ' ' +
+               (e.getAttribute('placeholder') || '') + ' ' + (e.getAttribute('aria-label') || '')).toLowerCase();
+    if (t === 'email' || /e-?mail/.test(h)) return ['test@example.invalid'];
+    if (t === 'url') return ['https://example.invalid/'];
+    if (t === 'date') return ['2030-01-01'];
+    if (t === 'month') return ['2030-01'];
+    if (t === 'time') return ['12:00'];
+    if (t === 'number' || t === 'range') {
+      const lo = e.min !== '' ? Number(e.min) : 1, hi = e.max !== '' ? Number(e.max) : null;
+      const v = Math.max(lo, 1); return [String(hi !== null && v > hi ? hi : v)];
+    }
+    const out = [];
+    if (/zip|postal|post.?code/.test(h)) out.push('12345');
+    if (/phone|mobile|tel/.test(h) || t === 'tel') out.push('5550100123');
+    if (/captcha|answer|code|pin|otp|quantity|amount|number/.test(h)) out.push('1', '12345');
+    out.push('test', 'Test User', '12345', '1', 'test-1234');
+    if (e.minLength > 9) out.push('test value '.repeat(Math.ceil(e.minLength / 11)).trim());
+    return out;
+  };
+  const fits = (e, v) => {
+    if (e.maxLength > 0 && v.length > e.maxLength) return false;
+    if (e.minLength > 0 && v.length < e.minLength) return false;
+    if (e.pattern) { try { if (!new RegExp('^(?:' + e.pattern + ')$').test(v)) return false; } catch (x) {} }
+    return true;
+  };
   const set = (e, v) => { const d = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), 'value');
     d && d.set ? d.set.call(e, v) : (e.value = v);
-    e.dispatchEvent(new Event('input', {bubbles:true})); e.dispatchEvent(new Event('change', {bubbles:true})); };
+    e.dispatchEvent(new Event('input', {bubbles:true})); e.dispatchEvent(new Event('change', {bubbles:true}));
+    e.dispatchEvent(new Event('blur', {bubbles:true})); };
+  const rejected = e => e.classList.contains('ng-invalid') || (e.validity && !e.validity.valid);
   document.querySelectorAll('input:not([type=hidden]):not([type=password]):not([type=file]):not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=button]),textarea').forEach(e => {
     if (e.value || e.disabled || e.readOnly) return;
     const r = e.getBoundingClientRect(); if (r.width < 2 || r.height < 2) return;
     if (e.closest('form') && e.closest('form').querySelector('input[type=password]')) return;
-    set(e, val((e.type || 'text').toLowerCase())); filled.push(e.name || e.id || e.type); });
+    const t = (e.type || 'text').toLowerCase();
+    const tries = by(e, t).filter(v => fits(e, v));
+    for (const v of (tries.length ? tries : ['test'])) { set(e, v); if (!rejected(e)) break; }
+    filled.push(e.name || e.getAttribute('formcontrolname') || e.id || t);
+  });
+  // a native drop-down inside a form: its first real option (one in the page header can switch language)
+  document.querySelectorAll('form select').forEach(e => {
+    if (e.disabled || e.value || e.closest('form').querySelector('input[type=password]')) return;
+    const o = Array.from(e.options).find(o => o.value && !o.disabled); if (!o) return;
+    e.value = o.value; e.dispatchEvent(new Event('change', {bubbles:true})); filled.push(e.name || e.id || 'select');
+  });
   return filled;
 })()
 """
 
 _SUBMIT_JS = r"""
 (() => {
+  // click a form's own enabled submit button (single-page apps act on the click), else submit the form;
+  // never a form with a password field, never one whose text or action looks destructive
   const forms = Array.from(document.forms).filter(f => !f.querySelector('input[type=password]'));
   const bad = window.__b2m ? window.__b2m.bad : /$^/;
+  const vis = e => { const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1; };
+  const go = /submit|send|save|add|create|continue|confirm|post|apply|update|next|place|search|subscribe/i;
   let n = 0;
   forms.forEach(f => {
     const txt = (f.innerText || '') + ' ' + (f.action || '');
     if (bad.test(txt)) return;
-    try { f.requestSubmit ? f.requestSubmit() : f.submit(); n++; } catch (e) {}
+    const all = Array.from(f.querySelectorAll('button,input[type=submit]')).filter(vis);
+    // a disabled submit button is the app saying the form is not ready: do not go round it
+    if (all.some(b => b.disabled && (b.type || '').toLowerCase() === 'submit') &&
+        !all.some(b => !b.disabled && (b.type || '').toLowerCase() === 'submit')) return;
+    const btns = all.filter(b => !b.disabled);
+    const b = btns.find(b => (b.type || '').toLowerCase() === 'submit' && go.test(b.innerText || b.value || ''))
+           || btns.find(b => go.test(b.innerText || b.value || ''));
+    try {
+      if (b && !bad.test(b.innerText || b.value || '')) { b.click(); n++; }
+      else if (!btns.length || btns.some(x => (x.type || '').toLowerCase() === 'submit')) {
+        f.requestSubmit ? f.requestSubmit() : f.submit(); n++;
+      }
+    } catch (e) {}
   });
   return n;
 })()
@@ -388,6 +448,9 @@ _ENTER_JS = r"""
   ['keydown','keypress','keyup'].forEach(t => e.dispatchEvent(new KeyboardEvent(t, {key:'Enter', code:'Enter', keyCode:13, which:13, bubbles:true})));
   return true; })()
 """
+
+_DULL_SHAPE_MAX = 3      # after this many clicks on look-alike elements found nothing new, skip the rest
+_LOOKALIKE_MIN = 4       # ... where look-alike means at least this many of that kind on the page
 
 _SCROLL_JS = "(() => { window.scrollTo(0, document.body.scrollHeight); return document.body.scrollHeight; })()"
 
@@ -504,7 +567,12 @@ class BrowserCrawler(Crawler):
         self._heavy_assets = 0
         self.stats.update({"browser": True, "clicks": 0, "forms_submitted": 0, "states": 0,
                            "blocked_scope": 0, "blocked_unsafe": 0, "blocked_method": 0, "dialogs_dismissed": 0,
-                           "blocked_asset_cap": 0, "tabs_closed": 0})
+                           "blocked_asset_cap": 0, "tabs_closed": 0, "clicks_skipped_dull": 0})
+        # learning from clicks: what each click led to, so the budget goes on controls that find something
+        self._api_seen: set = set()      # (method, host, path template) of the app's own requests and pages
+        self._novel = 0                  # how many of those were new; a click that adds none is "dull"
+        self._dull_sig: set = set()      # controls (tag, label, link) that were dull: not clicked again anywhere
+        self._dull_shape: dict = {}      # dull clicks per kind of element (tag, classes, parents)
         self._deadline = time.monotonic() + (cfg.max_seconds if cfg.max_seconds else 10 ** 9)
         self._before: set[str] = set()                   # tabs open before the crawl started
         self._journey_active = False                     # a scripted step is deliberate: no "looks destructive" filter
@@ -780,6 +848,12 @@ class BrowserCrawler(Crawler):
                 continue
             self.items.append(item)
             self.stats["requests"] += 1
+            if rec.rtype in ("Document", "XHR", "Fetch"):
+                u = urllib.parse.urlsplit(rec.req.get("url", ""))
+                k = (rec.req.get("method", "GET"), u.netloc, template_path(u.path))
+                if k not in self._api_seen:
+                    self._api_seen.add(k)
+                    self._novel += 1
             if rec.rtype in ("Document",):
                 self.stats["pages"] += 1
             elif rec.rtype in ("XHR", "Fetch"):
@@ -831,6 +905,7 @@ class BrowserCrawler(Crawler):
             self.stats["skipped_cap"] += 1
             return
         self.template_count[t] = self.template_count.get(t, 0) + 1
+        self._novel += 1                 # a new page state is something found
         queue.append((url, depth))
 
     def _harvest(self, depth: int, queue: deque, page_url: str) -> dict:
@@ -858,18 +933,36 @@ class BrowserCrawler(Crawler):
             return
         clicked: set = set()
         clicks = 0
-        # fill empty fields first, so a click on a form's own submit button sends real values
+        # forms first: on a single-page app most clicks change the route, and a form left for after
+        # them was never reached
         filled = self._eval(_FILL_JS) or []
+        if not self._forms(url, depth, queue, filled):
+            return
         self._eval(_SCROLL_JS)
         self._settle(0.4, 5)
         while clicks < cfg.max_clicks and self._budget_left():
             cands = self._eval(_CLICKABLES_JS) or []
-            nxt = next((c for c in cands if c["sig"] not in clicked), None)
+            many: dict = {}
+            for c in cands:
+                many[c.get("shape")] = many.get(c.get("shape"), 0) + 1
+            nxt = None
+            for c in cands:
+                if c["sig"] in clicked:
+                    continue
+                shape = c.get("shape")
+                if c.get("ctl") in self._dull_sig or (
+                        many.get(shape, 0) >= _LOOKALIKE_MIN and self._dull_shape.get(shape, 0) >= _DULL_SHAPE_MAX):
+                    clicked.add(c["sig"])
+                    self.stats["clicks_skipped_dull"] += 1
+                    continue
+                nxt = c
+                break
             if nxt is None:
                 break
             clicked.add(nxt["sig"])
             clicks += 1
             self.stats["clicks"] += 1
+            before = self._novel
             self._eval(_click_js(nxt["i"]))
             self._pump(0.15)
             self._settle(0.5, 8)
@@ -877,12 +970,17 @@ class BrowserCrawler(Crawler):
             now = self._state_url()
             if now and self._key(now) != self._key(url):
                 self._enqueue(now, depth + 1, url, queue)
+            else:
+                self._harvest(depth, queue, url)          # a menu may have revealed new links
+            if self._novel == before:                     # nothing new: no new request, route or link
+                self._dull_sig.add(nxt.get("ctl"))
+                self._dull_shape[nxt.get("shape")] = self._dull_shape.get(nxt.get("shape"), 0) + 1
+            if now and self._key(now) != self._key(url):
                 if not self._navigate(url):
                     return
                 if self._key(self._state_url()) != self._key(url):
                     return
             else:
-                self._harvest(depth, queue, url)          # a menu may have revealed new links
                 try:                                         # close a menu or dialog it opened
                     self._page("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Escape", "code": "Escape",
                                                           "windowsVirtualKeyCode": 27}, 3)
@@ -890,23 +988,34 @@ class BrowserCrawler(Crawler):
                                                           "windowsVirtualKeyCode": 27}, 3)
                 except (RuntimeError, TimeoutError):
                     pass
-        # press Enter in a search box, submit the forms that are safe to submit
-        filled = (self._eval(_FILL_JS) or []) or filled
-        if filled:
-            self._settle(0.3, 4)
-            if self._eval(_ENTER_JS):
-                self._settle(0.5, 6)
-                self._drain()
-            if not cfg.no_forms:
-                submitted = self._eval(_SUBMIT_JS) or 0
-                self.stats["forms_submitted"] += int(submitted)
-                if submitted:
-                    self._settle(0.6, 8)
-                    self._drain()
-                    now = self._state_url()
-                    if now and self._key(now) != self._key(url):
-                        self._enqueue(now, depth + 1, url, queue)
-                        self._navigate(url)
+        # a click may have revealed a form
+        self._forms(url, depth, queue, self._eval(_FILL_JS) or [])
+
+    def _forms(self, url: str, depth: int, queue: deque, filled: list) -> bool:
+        """Press Enter in a filled search box and submit the forms that are safe to submit.
+        False when the page could not be got back to afterwards."""
+        if not filled:
+            return True
+        self._settle(0.3, 4)
+
+        def back() -> bool:                 # follow where it went, then return to this page
+            self._settle(0.6, 8)
+            self._drain()
+            now = self._state_url()
+            if now and self._key(now) != self._key(url):
+                self._enqueue(now, depth + 1, url, queue)
+                return bool(self._navigate(url)) and self._key(self._state_url()) == self._key(url)
+            return True
+
+        # the page's own forms before the search box: a search navigates away from them
+        if not self.cfg.no_forms:
+            submitted = int(self._eval(_SUBMIT_JS) or 0)
+            self.stats["forms_submitted"] += submitted
+            if submitted and not back():
+                return False
+        if self._eval(_ENTER_JS):
+            return back()
+        return True
 
     def _route_seeds(self, queue: deque, depth: int) -> None:
         """Router paths written into a bundle (`path:"basket"`), for hash- and history-routed SPAs."""

@@ -590,11 +590,18 @@ def _template_matrix(seg: str) -> str | None:
 _HASHED_ASSET = re.compile(r"^(.+?[-._])[0-9a-fA-F]{8,32}(\.(?:js|mjs|css|map|woff2?|png|jpe?g|svg|webp))$")
 
 
+# what a JavaScript client puts in a URL when the id it meant to use was missing
+_BROKEN_ID = re.compile(r"(?:null|undefined|NaN|%5Bobject%20Object%5D|\[object Object\])$")
+
+
 def template_path(path: str) -> str:
     """Collapse ids and value-like segments to placeholders; drop query/fragment."""
     clean = path.split("?", 1)[0].split("#", 1)[0]
     out = []
     for s in clean.split("/"):
+        if out and out[-1] and _BROKEN_ID.match(s):
+            out.append("{id}")       # an id the client never had (`/api/Cards/null`): the same endpoint
+            continue
         rep = _template_matrix(s)
         if rep is None:
             rep = classify_segment(s)
