@@ -147,3 +147,21 @@ def test_keep_login_keeps_the_profile_outside_the_output(base, tmp_path, monkeyp
 def test_needs_a_url_without_a_terminal(capsys):
     assert main(["browse", "--yes"]) == 2
     assert "URL" in capsys.readouterr().err
+
+
+def test_the_start_page_is_recorded_even_when_the_recorder_is_slow(base, tmp_path, monkeypatch):
+    # a busy CI runner: the recorder gets to the first tab late. The start page must still wait for it,
+    # or its GET / goes out before the tab records (Python 3.13 CI lost it this way)
+    from proxy2model.ingest import browse as rec_mod
+    real = rec_mod.Recorder._on_event
+
+    def slow(self, ev):
+        if ev["method"] == "Target.attachedToTarget" and ev["params"]["targetInfo"].get("type") == "page":
+            time.sleep(1.5)
+        return real(self, ev)
+    monkeypatch.setattr(rec_mod.Recorder, "_on_event", slow)
+    rc, model, outdir = session(base, tmp_path, monkeypatch, "--passive")
+    assert rc == 0
+    with open(os.path.join(outdir, "inputs", "browse.jsonl")) as f:
+        recorded = [json.loads(x) for x in f if '"_stats"' not in x[:12]]
+    assert sum(r["path"] == "/" and r["method"] == "GET" for r in recorded) == 1

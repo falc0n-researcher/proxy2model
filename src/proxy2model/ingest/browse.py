@@ -43,13 +43,23 @@ class Recorder(threading.Thread):
         self.sockets: dict[tuple[str, str], _Rec] = {}     # WebSocket handshakes being recorded
         self.frames = 0
         self.unfinished = 0                             # requests still loading when the session ended
+        self.pages_recording = 0                        # tabs whose network is being recorded
         self.error: str | None = None
 
     def run(self) -> None:
         try:
             self.cdp = CDP(WebSocket(self.ws_url))
+            open_pages = sum(t.get("type") == "page" for t in
+                             self.cdp.call("Target.getTargets").get("targetInfos", []))
             self.cdp.call("Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": True,
                                                    "flatten": True})
+            # ready only once the tabs already open record: they are not held at start like new ones,
+            # and the start page is loaded into one of them as soon as this says ready
+            end = time.monotonic() + 10
+            while self.pages_recording < open_pages and time.monotonic() < end and not self.stop.is_set():
+                ev = self.cdp.next_event(0.1)
+                if ev is not None:
+                    self._on_event(ev)
             self.ready.set()
             last = time.monotonic()
             while not self.stop.is_set():
@@ -106,6 +116,8 @@ class Recorder(threading.Thread):
                 if kind in ("page", "iframe"):           # its frames and workers, as they appear
                     self._call("Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": True,
                                                         "flatten": True}, child)
+                if kind == "page":
+                    self.pages_recording += 1
             if p.get("waitingForDebugger"):
                 self._call("Runtime.runIfWaitingForDebugger", {}, child)
             return

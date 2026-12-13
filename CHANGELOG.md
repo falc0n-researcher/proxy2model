@@ -30,6 +30,9 @@
   `[object Object]` path segment (an id the client never had) now joins the `{id}` endpoint it was meant for.
 - **A Chrome that crashes or is closed mid-crawl** printed a traceback. The crawl now says so in one line and
   builds from what it fetched; if nothing was fetched it exits 2 with a hint.
+- **browse could miss the start page.** The recorder said it was ready before the tab that was already open
+  was recording, so on a busy machine the start page's `GET /` went out unrecorded (a Python 3.13 CI failure).
+  It now waits for every open tab to record before the start page loads.
 
 ## 2.2.2
 
