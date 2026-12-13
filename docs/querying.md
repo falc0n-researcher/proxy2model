@@ -27,6 +27,7 @@ Every line cites the request behind it. `*` means the code names the path but no
 | `auth-surface` | credentials, roles, cookie flags |
 | `unknowns` | what the capture could not answer |
 | `entity-evidence <name>` | evidence ids behind any node |
+| `archived` | paths public web archives hold, by state; "what was archived but not seen now" (needs a build with `--archive`, see [archive.md](archive.md)) |
 
 Also: `parameters`, `secrets` (masked), `privileged`, `errors`, `shape`. A short sentence works too: `which endpoints returned errors`, `who calls /api/orders/101`. `proxy2model query shop help` lists them.
 

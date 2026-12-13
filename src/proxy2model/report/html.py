@@ -294,6 +294,7 @@ def build_payload(m: Model, osint: dict | None = None, lens: str = "attention",
         "context": context_package(m, lens=lens, osint=osint),
         "methodology": {"prompt": METHODOLOGY_PROMPT, "scaffold": investigation_plan(m)},
         "osint": o_summary,
+        "archive": data.get("archive"),
         "evidence": _EVIDENCE if lazy_evidence else {f"ev_{e['id']}": e for e in data.get("evidence", [])},
     }
 
@@ -499,6 +500,7 @@ background:var(--panel);margin-bottom:10px;cursor:pointer}
 
 
 /* query console */
+.hist4 button{border-left:3px solid var(--c,var(--line))}.hist4 button.on{outline:2px solid var(--c,var(--accent))}
 .tag-ext{font:600 10px var(--mono);letter-spacing:.05em;color:var(--inferred);border:1px solid var(--inferred);border-radius:5px;padding:0 5px}
 .icard{margin-bottom:14px}
 .icard .bd{padding:0}
@@ -772,6 +774,7 @@ const VIEWS=[
   {id:"inventory",name:"Requests",grp:"Start here",ct:()=>EVL.length},
   {id:"ask",name:"Ask",grp:"Start here",ct:()=>null},
   {id:"reference",name:"Reference",grp:"Start here",ct:()=>null},
+  {id:"history",name:"History",grp:"Start here",cond:!!D.archive,ct:()=>((D.archive||{}).counts||{}).ARCHIVED_ONLY||0},
 ];
 let view="overview", filters={method:new Set(),host:new Set(),role:new Set(),cred:new Set()}, sortKey="label", sortDir=1, query="";
 
@@ -840,7 +843,7 @@ function askRead(text){
   for(const [p,t] of Object.entries(A.phrases))if(words.join(" ").includes(p))return {topic:t,topics:[t],paths,unread:[]};
   const topics=[...new Set(words.filter(w=>Object.hasOwn(A.topics,w)).map(w=>A.topics[w]))];
   let about=topics.filter(t=>!A.nouns.includes(t));if(!about.length)about=topics.slice(0,1);
-  const turned=paths.length||(about.length===1&&about[0]==="reconcile")?A.negations:[];
+  const turned=paths.length||(about.length===1&&(A.negatable||["reconcile"]).includes(about[0]))?A.negations:[];
   const unread=[...new Set(words)].filter(w=>!Object.hasOwn(A.topics,w)&&!A.filler.includes(w)&&!turned.includes(w));
   if(method&&!paths.length&&!unread.includes(method.toLowerCase()))unread.push(method.toLowerCase());
   return {topic:!unread.length&&about.length===1?about[0]:null,topics:about,paths,unread};
@@ -868,9 +871,47 @@ function askEngine(q){
   if(t==="parameters"){const r=EP.filter(e=>e.params.length).sort((a,b)=>b.params.length-a.params.length);return alist("Endpoints with parameters",`Parameter <b>names</b> only, values were masked at capture.`,r.map(e=>`<div class="arow" data-ep="${esc(e.id)}">${methodm(e.method)}<span class="p mono">${esc(e.path)}</span><span class="ev">${e.params.length}</span>${ARROW}</div>`));}
   if(t==="list-apis")return ans_endpoints();
   if(t==="shape")return ans_shape();
+  if(t==="archived")return ans_archived();
   return ans_unsupported(r);
 }
 __QRYJS__
+
+/* ---------- HISTORY (public web archives: archived, never observed) ---------- */
+const ARC_STATE={ARCHIVED_ONLY:["Archived only","var(--signal)"],
+  ARCHIVED_NOT_FOUND:["Archive saw 404/410","var(--muted)"],
+  ARCHIVED_AND_CAPTURED:["Also in this capture","var(--ok)"]};
+const ARC_SRC={wayback:"Wayback Machine",commoncrawl:"Common Crawl"};
+const HIST={state:"all",q:""};
+function arcLabel(t){const A=D.archive||{};return t.host===A.host||!t.host?t.path:t.host+t.path;}
+function ans_archived(){
+  const A=D.archive;
+  if(!A)return {title:"Archived paths",html:`<div class="answer"><p class="note">No archive lookup is stored for this model. Rebuild with <span class="mono">--archive</span>: it asks the Wayback Machine and Common Crawl which URLs they hold for the host. Nothing is sent to the host itself.</p></div>`};
+  const r=(A.templates||[]).filter(t=>t.state!=="ARCHIVED_AND_CAPTURED");
+  return alist("Archived, not in this capture",`Public web archives hold these paths; your capture has no request for them. <b>Archived, not observed</b>: a record shows a URL existed when it was archived, not that the app serves it now.`,
+    r.map(t=>`<div class="arow" data-goto="history"><span class="tag-ext">ARCHIVED</span><span class="p mono">${esc(arcLabel(t))}</span><span class="ev">${esc(t.id)} · ${esc(t.first_seen||"?")} … ${esc(t.last_seen||"?")}</span></div>`));
+}
+function vHistory(){
+  const A=D.archive;
+  if(!A)return `<h1 class="vt">History</h1><div class="empty">No archive lookup stored. Rebuild with <span class="mono">--archive</span>.</div>`;
+  const c=A.counts||{},all=A.templates||[],q=HIST.q.toLowerCase();
+  const list=all.filter(t=>(HIST.state==="all"||t.state===HIST.state)&&(!q||arcLabel(t).toLowerCase().includes(q)));
+  const src=Object.entries(A.sources||{}).map(([k,v])=>`${esc(ARC_SRC[k]||k)}: ${v.records||0} record${v.records===1?"":"s"}${v.indexes&&v.indexes.length?` (${v.indexes.map(esc).join(", ")})`:""}${v.capped?` · capped at ${v.capped}`:""}${v.error?` · <span class="wrnt">failed: ${esc(v.error)}</span>`:""}`).join(" · ");
+  const tile=st=>{const [n,col]=ARC_STATE[st];return `<button class="${HIST.state===st?"on":""}" data-hst="${st}" style="--c:${col}"><div class="n">${c[st]||0}</div><div class="k">${esc(n)}</div></button>`;};
+  const rows=list.slice(0,600).map(t=>{const [n,col]=ARC_STATE[t.state];
+    const cap=t.evidence&&t.evidence.length?t.evidence.slice(0,3).map(EVD).join(", "):t.named_in_code?'<span class="dim">named in code</span> '+(t.code_evidence||[]).slice(0,2).map(EVD).join(", "):'<span class="dim">no</span>';
+    return `<tr><td class="mono">${esc(t.id)}</td><td><span class="mono">${esc(arcLabel(t))}</span> <span class="dim">${esc(t.kind)}</span></td><td><span class="dot" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${col}"></span> ${esc(n)}</td><td class="mono">${esc(t.first_seen||"?")}</td><td class="mono">${esc(t.last_seen||"?")}</td><td>${statuses(t.statuses)}</td><td class="dim">${esc((t.sources||[]).map(x=>ARC_SRC[x]||x).join(", "))}</td><td>${cap}</td></tr>`;}).join("");
+  return `<h1 class="vt">History <span class="tag-ext">ARCHIVED</span></h1>
+   <p class="vsub">Paths public web archives hold for <b class="mono">${esc(A.host||"")}</b> (collected ${esc(A.collected_at||"?")}), templated the way your capture is. A separate source: <b>archived, never observed</b>. Nothing was requested from the host; an archived path is not proof the app serves it now, and a path missing here is not proof it never existed.</p>
+   <div class="big4 hist4">${tile("ARCHIVED_ONLY")}${tile("ARCHIVED_NOT_FOUND")}${tile("ARCHIVED_AND_CAPTURED")}<button class="${HIST.state==="all"?"on":""}" data-hst="all"><div class="n">${c.templates||0}</div><div class="k">All templates</div></button></div>
+   <div class="dnote" style="margin:10px 0">${src}${c.masked_values?` · ${c.masked_values} value${c.masked_values===1?"":"s"} masked in archived URLs`:""}. First and last seen are the earliest and latest archive records retrieved; the Wayback Machine returns each URL's first capture, so a URL may have been archived again later.</div>
+   <div class="dhead"><h3>${esc(HIST.state==="all"?"Archived templates":ARC_STATE[HIST.state][0])}</h3><span class="n">${list.length}${list.length!==all.length?" of "+all.length:""}</span><input id="histq" placeholder="filter paths" value="${esc(HIST.q)}"></div>
+   <table class="dtable"><thead><tr><th>Id</th><th>Path</th><th>State</th><th>First seen</th><th>Last seen</th><th>Archive status</th><th>Source</th><th>In this capture</th></tr></thead><tbody>${rows||'<tr><td colspan="8"><div class="empty">Nothing here.</div></td></tr>'}</tbody></table>
+   ${list.length>600?'<div class="dnote">Showing the first 600. Filter to narrow.</div>':""}`;
+}
+function initHistory(){
+  $$("[data-hst]").forEach(b=>b.onclick=()=>{HIST.state=b.dataset.hst;render();});
+  const qi=$("#histq");if(qi)qi.oninput=()=>{HIST.q=qi.value;const p=qi.selectionStart;render();const n=$("#histq");n.focus();n.setSelectionRange(p,p);};
+}
 
 /* ---------- INFRASTRUCTURE (external recon, stored in graph.db) ---------- */
 function vInfra(){
@@ -999,7 +1040,7 @@ $("#scrim").onclick=closeDrawer;$("#dclose").onclick=closeDrawer;
 addEventListener("keydown",e=>{if(e.key==="Escape")closeDrawer();});
 
 /* ---------- wire ---------- */
-const RENDER={overview:vOverview,priorities:vPriorities,endpoints:vEndpoints,graph:vGraph,inventory:vEvidence,ask:vAsk,reference:vReference};
+const RENDER={overview:vOverview,priorities:vPriorities,endpoints:vEndpoints,graph:vGraph,inventory:vEvidence,ask:vAsk,reference:vReference,history:vHistory};
 /* the address bar uses the names the nav shows: report.html#map, #requests, #check */
 const HASH_OF={graph:"map",inventory:"requests",priorities:"check"};
 const VIEW_OF=Object.fromEntries(Object.entries(HASH_OF).map(([a,b])=>[b,a]));
@@ -1017,6 +1058,7 @@ function render(){
   if(view==="endpoints")initEndpoints();
   if(view==="reference")initReference();
   if(view==="inventory")initEvq();
+  if(view==="history")initHistory();
   // row / card clicks → drawer
   $$("[data-ep]",main).forEach(el=>el.onclick=()=>openEp(el.dataset.ep));
   $$("[data-ev]",main).forEach(el=>el.onclick=()=>openEv(el.dataset.ev));

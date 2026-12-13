@@ -47,6 +47,7 @@ Other clients take the same command in their config:
 - trust: auth schemes, cookies and their flags
 - secrets: kind, length and entropy only, never the value
 - unknowns: each gap with what is known and the next step; those about the whole capture are never cut
+- archived (only after `--archive`): templates public web archives hold, each `arc_N` with its state, sources and first/last seen, archived-only first and capped like the rest; an `archive` summary says where they came from. They are never observed: only an `ev_N` shows something happened in the capture
 - coverage and evidence: every `ev_N` cited, resolved to method, host, path, status, role and its file's `record` number; unusable records by file and number, never content
 
 ---
@@ -58,6 +59,7 @@ Other clients take the same command in their config:
 - State unknowns; do not guess authorization behaviour.
 - Output hypotheses and how to test them, not findings.
 - `REFERENCES` edges are inferred from code; only observed facts happened.
+- With `--archive`: entries in `archived` come from public web archives; call them archived, never observed.
 - Absence from the package is not absence from the capture: lists are capped, and `coverage.sections` says, per list, how many were included, how many omitted and whether it is complete. Absence from a complete capture is still not absence from the application.
 
 ---

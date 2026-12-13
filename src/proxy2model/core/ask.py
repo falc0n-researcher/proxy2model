@@ -23,6 +23,7 @@ TOPICS = {
     "privileged": "privileged privilege admin internal",
     "errors": "error errors fail fails failed failing failure failures 4xx 5xx",
     "shape": "shape summary overview stats",
+    "archived": "archived archive archives wayback historical history historic",
 }
 FILLER = """a an the this that these those it its is are was were be been do does did has have had can could there any all
  every each only ever of in on at to for from by with and or vs as i me we you my our your who what which
@@ -30,10 +31,13 @@ FILLER = """a an the this that these those it its is are was were be been do doe
  caller callers use uses used using send sends sent request requests requested return returns returned come comes came
  app application site capture captured traffic model host hosts need needs require requires about known looking look but still
  take takes accept accepts
- status statuses method methods""".split()
-# These turn a question round. Only "named in code, never called" and questions about one path have an answer for that.
+ status statuses method methods now anymore currently today""".split()
+# These turn a question round. Only the NEGATABLE topics and questions about one path have an answer for that.
 NEGATIONS = ("not", "never", "without", "no")
 NOUNS = ("list-apis", "list-routes")
+# Topics whose answer lists both sides, so "not" cannot turn them round: "named in code but never called",
+# "archived but not seen now".
+NEGATABLE = ("reconcile", "archived")
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
 
 _TOPIC_OF = {w: t for t, words in TOPICS.items() for w in words.split()}
@@ -45,7 +49,8 @@ _WORD = re.compile(r"[^\W_][\w'\u2019-]*")
 def tables() -> dict:
     """The rules as data, for the report's Ask box."""
     return {"topics": _TOPIC_OF, "filler": FILLER, "negations": list(NEGATIONS), "phrases": _PHRASES,
-            "nouns": list(NOUNS), "methods": list(METHODS)}
+            "nouns": list(NOUNS), "methods": list(METHODS),
+            "negatable": list(NEGATABLE)}
 
 
 def read(question: str) -> dict:
@@ -64,7 +69,7 @@ def read(question: str) -> dict:
     words = [w.replace("_", "-") for w in words]
     topics = list(dict.fromkeys(_TOPIC_OF[w] for w in words if w in _TOPIC_OF))
     about = [t for t in topics if t not in NOUNS] or topics[:1]
-    turned = () if paths or about == ["reconcile"] else NEGATIONS
+    turned = () if paths or (len(about) == 1 and about[0] in NEGATABLE) else NEGATIONS
     unread = [w for w in dict.fromkeys(words) if w not in _TOPIC_OF and w not in FILLER and
               (w not in NEGATIONS or w in turned)]
     if method and not paths and method.lower() not in unread:

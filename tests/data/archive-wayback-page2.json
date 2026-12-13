@@ -1,0 +1,5 @@
+[["original","timestamp","statuscode","mimetype"],
+["https://shop.p2m-fixture.org/api/Products/7","20200202020202","200","application/json"],
+["https://shop.p2m-fixture.org/api/Products/9","20210303030303","200","application/json"],
+["https://shop.p2m-fixture.org/static/../../etc/passwd","20210404040404","404","text/html"],
+["https://shop.p2m-fixture.org/web.config","20210505050505","410","text/html"]]

@@ -1,0 +1,11 @@
+[["original","timestamp","statuscode","mimetype"],
+["http://shop.p2m-fixture.org:80/","20160304050607","200","text/html"],
+["https://shop.p2m-fixture.org/api/Users/1","20170102030405","200","application/json"],
+["https://shop.p2m-fixture.org/api/Users/42","20190809101112","200","application/json"],
+["https://shop.p2m-fixture.org/api/v1/legacy/export?format=csv&session=s3cr3tSessionValue99","20150101000000","200","application/json"],
+["https://shop.p2m-fixture.org/assets/logo.png","20160101000000","200","image/png"],
+["https://shop.p2m-fixture.org/old-checkout","20140505050505","404","text/html"],
+["https://shop.p2m-fixture.org/reset/Zx9kQ2pLm7RtQ81aB","20180606060606","200","text/html"],
+["https://shop.p2m-fixture.org/rest/user/reset-password?email=alice.archive%40example.com&token=Zx9kQ2pLm7RtQ81","20180707070707","200","application/json"],
+[],
+["RESUMEKEY-PAGE-2"]]

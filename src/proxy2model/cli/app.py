@@ -54,6 +54,33 @@ class _Stopped(KeyboardInterrupt):
     """SIGTERM, raised where the process is, so half-written files are removed as for Ctrl-C."""
 
 
+def _archive_flags(p, full: bool = True) -> None:
+    """--archive and its limits: public web archives, opt-in, never the target itself."""
+    p.add_argument("--archive", action="store_true",
+                   help="also ask public web archives (Wayback Machine, Common Crawl) which URLs they hold for "
+                        "the host, kept as a separate, archived surface (off by default; nothing is sent to "
+                        "the host; PROXY2MODEL_OFFLINE=1 forces it off)")
+    p.add_argument("--archive-cap", type=_positive, default=2000, metavar="N",
+                   help="most archive records kept per source (default: 2000)")
+    p.add_argument("--archive-timeout", type=float, default=20.0, metavar="SEC",
+                   help="per-request timeout for archive lookups (default: 20)")
+    p.add_argument("--archive-cc-indexes", type=int, default=2, metavar="N",
+                   help="newest Common Crawl indexes to ask; 0 skips Common Crawl (default: 2)")
+    if full:
+        p.add_argument("--archive-refresh", action="store_true",
+                       help="ask the archives again instead of reusing the saved archive.json")
+
+
+def _positive(v: str) -> int:
+    try:
+        n = int(v)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {v!r}")
+    if n < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return n
+
+
 def _on_term(signum, frame):
     raise _Stopped()
 
@@ -129,6 +156,7 @@ def _main(argv=None) -> int:
                         "sends DNS/TLS/HTTP requests; PROXY2MODEL_OFFLINE=1 forces it off)")
     b.add_argument("--osint-timeout", type=float, default=5.0, metavar="SEC",
                    help="per-lookup timeout for the build's OSINT (default: 5)")
+    _archive_flags(b)
     b.add_argument("--skip-tools", metavar="TOOLS",
                    help="Logger++ CSV: drop rows from these Burp tools (comma-separated), e.g. Scanner; "
                         "Caido: drop these sources, e.g. automate")
@@ -229,6 +257,7 @@ def _main(argv=None) -> int:
     cw.add_argument("--osint", action="store_true",
                     help="also run light external recon on the primary host (off by default)")
     cw.add_argument("--osint-timeout", type=float, default=5.0, metavar="SEC")
+    _archive_flags(cw)
     cw.set_defaults(func=cmd_crawl)
 
     q = sub.add_parser("query", help="ask the model a factual question (no AI); try 'help'")
@@ -273,6 +302,9 @@ def _main(argv=None) -> int:
                    help="output directory (default: proxy2model-out)")
     o.add_argument("--json", action="store_true", help="print JSON instead of the text summary")
     o.add_argument("--out-file", help="write the JSON report to this path")
+    _archive_flags(o, full=False)
+    o.add_argument("--archive-only", action="store_true",
+                   help="only the archive lookup: no request to the host itself (implies --archive)")
     o.set_defaults(func=cmd_osint)
 
     g = sub.add_parser("graph", help="reason over the graph, or export it "

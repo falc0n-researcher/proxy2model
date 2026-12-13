@@ -106,6 +106,8 @@ HELP = """intents query() answers (no AI, every line cited):
   auth-surface               credentials, roles, cookie flags
   unknowns                   what the capture could not answer
   entity-evidence <name>     evidence ids behind any node, by label
+  archived                   paths public web archives hold, and which are not in this capture
+                             (only after a build with --archive; archived, never observed)
 also: parameters, secrets (masked), privileged, errors, shape
 a question may also be a short sentence ("which endpoints returned errors", "who calls /api/orders/101")
 anything else is refused: this answers from the model or says it cannot"""
@@ -119,6 +121,7 @@ _INTENTS = {
     "third-parties": "third-parties", "third parties": "third-parties",
     "auth-surface": "auth-surface", "auth surface": "auth-surface",
     "unknowns": "unknowns", "shape": "shape", "summary": "shape", "overview": "shape",
+    "archived": "archived", "archive": "archived", "history": "archived", "historical": "archived",
 }
 _WITH_ARG = ("route-apis", "provenance", "entity-evidence")
 
@@ -149,7 +152,32 @@ def _not_found(m: Model, path: str, method: str | None) -> str:
                      + (" …" if len(under) > 5 else ""))
     elif method and _at_path(_endpoints(m), path):
         lines.append(f"  seen with another method: {', '.join(n.label for n in _at_path(_endpoints(m), path))}")
-    return _done(m, lines, _blind(m, code=True), none=True)
+    limits = _blind(m, code=True)
+    if m.archive:
+        arc = [t for t in m.archive.get("templates") or [] if _fits_template(t["path"], path)]
+        primary = _primary(m)
+        for t in arc[:5]:
+            lines.append("  archived, not observed:" + _archive_line(t, primary)[3:])
+        if arc:
+            limits.append("an archive record shows a URL existed when it was archived, not that the app serves it now")
+    return _done(m, lines, limits, none=True)
+
+
+def _fits_template(template: str, asked: str) -> bool:
+    """`/api/Users/7` is `/api/Users/{id}`; the query is not compared."""
+    if "://" in asked:
+        asked = urllib.parse.urlsplit(asked).path or "/"
+    bare = lambda p: p.partition("?")[0].rstrip("/") or "/"
+    have, segs = bare(template).split("/"), bare(asked).split("/")
+    return len(have) == len(segs) and all(h == a or ("{" in h and a and re.fullmatch(
+        ".+".join(map(re.escape, re.split(r"\{[^{}]*\}", h))), a)) for h, a in zip(have, segs))
+
+
+def _archived_for(m: Model, node_id: str) -> list[dict]:
+    if not m.archive:
+        return []
+    return [t for t in m.archive.get("templates") or [] if node_id in (t.get("nodes") or [])
+            or node_id in (t.get("named_in_code") or [])]
 
 
 def _receipt(e: dict) -> str:
@@ -190,6 +218,9 @@ def _endpoint_card(m: Model, n, entries: dict) -> tuple[list[str], list[str]]:
     params = _params(m, n.id)
     if params:
         lines.append(f"  params      {', '.join(params[:15])}")
+    for t in _archived_for(m, n.id):
+        lines.append(f"  archived    {t['id']} {t['first_seen'] or '?'} … {t['last_seen'] or '?'} "
+                     f"({'+'.join(t['sources'])}; public archive, not this capture)")
     for e in m.edges:
         if e.dst == n.id and e.type in ("REFERENCES", "CALLS"):
             src = m.nodes.get(e.src)
@@ -458,10 +489,52 @@ def _shape(m: Model) -> str:
     return _done(m, lines, _blind(m))
 
 
+def _archive_line(t: dict, primary: str | None) -> str:
+    when = f"{t['first_seen'] or '?'} … {t['last_seen'] or '?'}"
+    st = "/".join(map(str, t.get("statuses") or [])) or "?"
+    tail = ""
+    if t.get("evidence"):
+        tail = "  in capture " + ", ".join(f"ev_{i}" for i in t["evidence"][:3])
+    elif t.get("named_in_code"):
+        tail = "  named in code " + ", ".join(f"ev_{i}" for i in t.get("code_evidence", [])[:3])
+    path = t["path"] if t["host"] == primary else t["host"] + t["path"]
+    return f"    {t['id']:<7} {path}  [{t['kind']}]  {when}  archive status {st}  {'+'.join(t['sources'])}{tail}"
+
+
+def _archived(m: Model) -> str:
+    arc = m.archive
+    if not arc:
+        return "\n".join([
+            f"no archive lookup is stored for the {m.name} model, so this cannot be answered.",
+            "  rebuild with --archive: it asks the Wayback Machine and Common Crawl which URLs they hold",
+            "  for the primary host (nothing is sent to the host itself), or run",
+            f"  proxy2model osint HOST --archive-only -w {m.name} --yes, then build again.", SOURCE])
+    c, primary = arc.get("counts") or {}, _primary(m)
+    items = arc.get("templates") or []
+    lines = [f"archived surface of {arc.get('host')}: {c.get('templates', 0)} path templates from "
+             f"{c.get('records', 0)} archive records (collected {arc.get('collected_at') or '?'})",
+             "  source: " + "; ".join(f"{name} {s.get('records', 0)} records"
+                                      + (f" (capped at {s['capped']})" if s.get("capped") else "")
+                                      + (f" (failed: {s['error']})" if s.get("error") else "")
+                                      for name, s in (arc.get("sources") or {}).items()),
+             "  archived = a public archive holds it; it is not an observation from this capture"]
+    for st, title in (("ARCHIVED_ONLY", "archived, not in this capture"),
+                      ("ARCHIVED_NOT_FOUND", "archived, every archive record answered 404/410, not in this capture"),
+                      ("ARCHIVED_AND_CAPTURED", "archived and also in this capture")):
+        rows = [t for t in items if t["state"] == st]
+        lines.append(f"  {st:<22} {len(rows):>4}  {title}")
+        for t in rows[:25]:
+            lines.append(_archive_line(t, primary))
+        if len(rows) > 25:
+            lines.append(f"    … {len(rows) - 25} more (context.json `archived`, or the report's History view)")
+    limits = archive_limits(m) + ["the archives were asked about one host; other hosts of the app are not included"]
+    return _done(m, lines, limits)
+
+
 _ANSWERS = {
     "list-apis": _list_apis, "list-routes": _list_routes, "reconcile": _reconcile, "third-parties": _third_parties,
     "auth-surface": _auth_surface, "unknowns": _unknowns, "parameters": _parameters, "secrets": _secrets,
-    "privileged": _privileged, "errors": _errors, "shape": _shape,
+    "privileged": _privileged, "errors": _errors, "shape": _shape, "archived": lambda m: _archived(m),
 }
 
 
@@ -479,6 +552,30 @@ CONTEXT_RULES = [
     "REFERENCES edges are INFERRED from code; only OBSERVED facts happened in traffic.",
 ]
 
+ARCHIVE_RULE = ("Entries in `archived` (arc_N) come from public web archives, not from the capture: call them "
+                "archived, never observed or seen in traffic. Only an ev_N id shows something happened in this "
+                "capture; an archived path without one may or may not still be served.")
+
+
+def _primary(m: Model) -> str | None:
+    hosts = [n for n in m.nodes.values() if n.type == "host"]
+    return max(sorted(hosts, key=lambda n: n.label), key=lambda n: len(n.evidence)).label if hosts else None
+
+
+def archive_limits(m: Model) -> list[str]:
+    """What the archived layer can and cannot say, as sentences."""
+    if not m.archive:
+        return []
+    c, out = m.archive.get("counts") or {}, []
+    if c.get("ARCHIVED_ONLY"):
+        out.append(f"{c['ARCHIVED_ONLY']} archived path template(s) are not in this capture: an archive record "
+                   "shows a URL existed when it was archived, not that the app serves it now")
+    for name, s in (m.archive.get("sources") or {}).items():
+        if s.get("error"):
+            out.append(f"archive source {name} failed ({s['error']}), so paths only it holds are missing here")
+        if s.get("capped"):
+            out.append(f"archive source {name} was capped at {s['capped']} records")
+    return out
 
 # Unknowns about the whole capture: they bound every other fact, so the context keeps them whatever the cap.
 LIMITING = ("CAPTURE_ITEMS_SKIPPED", "BODIES_NOT_READ", "SCRIPT_NOT_READ", "SCRIPT_PARTIALLY_SCANNED",
@@ -748,10 +845,40 @@ def context_package(m: Model, lens: str = "attention", cap: int = 40,
                 for v in obj:
                     _collect_ev(v)
         _collect_ev(g)
+    if m.archive:
+        arc = m.archive
+        primary = _primary(m)
+        arc_all = arc.get("templates") or []
+        shown = arc_all[:cap]
+
+        def arc_view(t):
+            v = {"id": t["id"], "path": t["path"] if t["host"] == primary else t["host"] + t["path"],
+                 "kind": t["kind"], "state": t["state"], "sources": t["sources"],
+                 "first_seen": t["first_seen"], "last_seen": t["last_seen"]}
+            if t.get("statuses"):
+                v["archive_statuses"] = t["statuses"]
+            if t.get("evidence"):                        # the capture's own requests for the same template
+                cited.update(t["evidence"][:3])
+                v["evidence"] = [f"ev_{i}" for i in t["evidence"][:3]]
+            if t.get("named_in_code"):
+                cited.update(t.get("code_evidence", [])[:3])
+                v["named_in_code"] = [f"ev_{i}" for i in t.get("code_evidence", [])[:3]]
+            return v
+        package["archived"] = [arc_view(t) for t in shown]
+        package["archive"] = {"host": arc.get("host"), "collected_at": arc.get("collected_at"),
+                              "provenance": arc.get("provenance"), "states": arc.get("states"),
+                              "counts": arc.get("counts"),
+                              "sources": {k: {x: v[x] for x in ("records", "capped", "error", "indexes") if x in v}
+                                          for k, v in (arc.get("sources") or {}).items()}}
+        package["coverage"]["archived"] = cov(len(shown), len(arc_all))
+        package["coverage"]["sections"]["archived"] = section(
+            len(shown), len(arc_all), "archived only first, then archive saw 404/410, then also in this capture")
+        package["rules"] = package["rules"] + [ARCHIVE_RULE]
+        package["limitations"] = package["limitations"] + archive_limits(m)
     osint_view = osint_summary(osint)
     if osint_view:
         package["osint"] = osint_view
-        package["rules"] = CONTEXT_RULES + [
+        package["rules"] = package["rules"] + [
             "OSINT is external recon, not from the capture; label it as such and don't "
             "conflate a subdomain or open port with an observed endpoint."]
     by_id = {e["id"]: e for e in m.evidence_log.meta()}

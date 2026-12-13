@@ -1,0 +1,4 @@
+{"url": "https://shop.p2m-fixture.org/api/Users/7", "timestamp": "20261101000000", "status": "200", "mime": "application/json"}
+{"url": "https://shop.p2m-fixture.org/api/Feedbacks/", "timestamp": "20261102000000", "status": "200", "mime": "application/json"}
+{"url": "https://shop.p2m-fixture.org/", "timestamp": "20261103000000", "status": "200", "mime": "text/html"}
+{"url": "https://archiver:hunter2pass@shop.p2m-fixture.org/login?redirect=%2Faccount", "timestamp": "20261104000000", "status": "200", "mime": "text/html"}

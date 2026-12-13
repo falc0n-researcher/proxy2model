@@ -160,6 +160,8 @@ def _write_outputs(args, outdir: str, replace_build: int | None = None, quiet: b
                       "request was treated as third-party. Check --scope."), file=sys.stderr)
     osint_path = os.path.join(outdir, "osint.json")
     osint_data = _collect_osint(args, m, osint_path)
+    from ..core.archived import fold
+    fold(m, _collect_archive(args, m, outdir))
     try:
         picture = _pick_screenshot(args, outdir)
     except (OSError, ValueError) as e:
@@ -268,6 +270,10 @@ def _summary(args, outdir: str, m, stats: dict, merged: list[str]) -> str:
         ui.row("APIs", f"{st.get('RUNTIME_ONLY', 0)} seen in traffic only · "
                        f"{st.get('STATIC_ONLY', 0)} in code only · {st.get('BOTH', 0)} both"
                        + (f"\n{len(unclear)} path(s) in code fit more than one API (see gaps)" if unclear else "")),
+        *([ui.row("archived", f"{m.archive['counts']['ARCHIVED_ONLY']} archived only · "
+                              f"{m.archive['counts']['ARCHIVED_NOT_FOUND']} archive saw 404/410 · "
+                              f"{m.archive['counts']['ARCHIVED_AND_CAPTURED']} also in this capture"
+                              + ui.style("  (public archives, not observed)", "dim"))] if m.archive else []),
         "",
         ui.row("output", ui.style(outdir.rstrip("/") + "/", "bold") + "\n" + ui.files([
             ("report.html", "open in a browser"),
@@ -345,6 +351,50 @@ def _collect_osint(args, m, osint_path: str) -> dict | None:
     except Exception as e:                                   # fail soft: recon is optional
         print(f"osint: failed ({e}); continuing without fresh recon", file=sys.stderr)
         return saved
+
+
+def _collect_archive(args, m, outdir: str) -> dict | None:
+    """Archived URLs for the primary host: fetched only with --archive, never offline, never from the host.
+
+    archive.json is the cache: it holds the archives' answers after redaction, so a rebuild reuses it and
+    asks again only with --archive-refresh or for another host. A failed lookup keeps the saved one."""
+    from ..recon import archive as arc
+    path = os.path.join(outdir, arc.FILE_NAME)
+    saved = arc.load(path) if os.path.exists(path) else None
+    if not getattr(args, "archive", False):
+        return saved
+    if arc.offline():
+        print("archive: skipped (PROXY2MODEL_OFFLINE=1)" + ("; using the saved archive.json" if saved else ""),
+              file=sys.stderr)
+        return saved
+    host = _probe_host(_primary_host(m))
+    if host is None:
+        print("archive: skipped (no public hostname among first-party hosts)", file=sys.stderr)
+        return saved
+    if saved and saved.get("host") == host and not getattr(args, "archive_refresh", False):
+        print(f"archive: using the saved {arc.FILE_NAME} for {host} "
+              f"(collected {saved.get('collected_at')}; --archive-refresh asks again)", file=sys.stderr)
+        return saved
+    print(f"archive: asking the Wayback Machine and Common Crawl which URLs they hold for {host} "
+          f"(nothing is sent to {host}; PROXY2MODEL_OFFLINE=1 forces offline)", file=sys.stderr)
+    try:
+        data = arc.collect(host, cap=args.archive_cap, timeout=args.archive_timeout,
+                           cc_indexes_n=args.archive_cc_indexes)
+    except Exception as e:                                   # fail soft: history is optional
+        print(f"archive: failed ({e}); continuing without fresh archive data", file=sys.stderr)
+        return saved
+    for name, s in data["sources"].items():
+        if s.get("error"):
+            print(f"archive: {name}: {s['error']}", file=sys.stderr)
+    if not data["records"] and all(s.get("error") for s in data["sources"].values()) and saved:
+        print("archive: every source failed; keeping the saved archive.json", file=sys.stderr)
+        return saved
+    try:
+        with atomic_write(path) as f:
+            json.dump(data, f, indent=1)
+    except OSError as e:
+        print(f"archive: could not save {path}: {e}", file=sys.stderr)
+    return data
 
 
 def _wants_screenshot(args, headers, cookies, journeys, local_storage) -> bool:

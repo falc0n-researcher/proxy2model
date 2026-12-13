@@ -137,6 +137,7 @@ class Model:
         self.stats: dict = {}
         self.stack: list[dict] = []
         self.evidence_log = EvidenceLog()
+        self.archive: dict | None = None      # the archived layer (core/archived.py); never nodes
         self._edge_index: dict[tuple, Edge] = {}
         self._secret_index: dict[tuple, dict] = {}
 
@@ -1249,6 +1250,8 @@ def to_dict(m: Model, evidence: bool = True) -> dict:
         "evidence": list(m.evidence_log) if evidence else [],
         "stack": m.stack,
     }
+    if m.archive:
+        d["archive"] = m.archive        # archived, not observed: a separate source, kept apart from the graph
     return d
 
 
@@ -1309,4 +1312,5 @@ def from_dict(data: dict) -> Model:
     m.stats = data.get("stats", {})
     m.evidence_log = EvidenceLog.from_entries(data.get("evidence", []))
     m.stack = data.get("stack", [])
+    m.archive = data.get("archive") or None
     return m

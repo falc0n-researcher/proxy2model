@@ -148,44 +148,74 @@ def cmd_osint(args) -> int:
         print(f"{host} is an IP address — osint needs a hostname "
               "(DNS, certificate transparency and RDAP are domain lookups)", file=sys.stderr)
         return 2
+    archive_only = getattr(args, "archive_only", False)
+    want_archive = archive_only or getattr(args, "archive", False)
     # Active recon reaches out to the target and to public services. Gate it.
     if not (args.yes or os.environ.get("PROXY2MODEL_OSINT_CONSENT") == "1"):
+        what = ("public web archives (Wayback Machine, Common Crawl) about this host; nothing is sent to it"
+                if archive_only else
+                "live requests to the target and to public services (DNS, TLS, HTTP"
+                + (", TCP ports" if args.ports else "") + ", CT logs, RDAP"
+                + (", web archives" if want_archive else "") + ")")
         print(
-            "osint sends live requests to the target and to public services "
-            "(DNS, TLS, HTTP" + (", TCP ports" if args.ports else "") + ", CT logs, RDAP).\n"
+            f"osint sends {what}.\n"
             f"Only run this against hosts you are authorized to test.\n"
             f"  target: {host}\n"
             "Re-run with --yes to confirm you have authorization.",
             file=sys.stderr)
         return 2
+    if os.environ.get("PROXY2MODEL_OFFLINE") == "1":
+        print("osint makes network requests and PROXY2MODEL_OFFLINE=1 is set; unset it to run recon",
+              file=sys.stderr)
+        return 2
 
-    result = osint_mod.run(host, timeout=args.timeout, want_ports=args.ports,
-                           want_subdomains=not args.no_subdomains)
-    blob = json.dumps(result.to_dict(), indent=2)
-    saved = None
+    outdir = os.path.join(args.out, args.webapp) if args.webapp else None
+    archive_data = None
+    if want_archive:
+        from ..recon import archive as arc
+        archive_data = arc.collect(host, cap=args.archive_cap, timeout=args.archive_timeout,
+                                   cc_indexes_n=args.archive_cc_indexes)
+    result = None
+    if not archive_only:
+        result = osint_mod.run(host, timeout=args.timeout, want_ports=args.ports,
+                               want_subdomains=not args.no_subdomains)
+    blob = json.dumps(result.to_dict(), indent=2) if result else None
+    wrote = []
     try:
-        if args.webapp:
-            outdir = os.path.join(args.out, args.webapp)
+        if outdir:
             os.makedirs(outdir, exist_ok=True)
-            saved = os.path.join(outdir, "osint.json")
-            with atomic_write(saved) as f:
-                f.write(blob)
-        if args.out_file:
+            if blob:
+                wrote.append(os.path.join(outdir, "osint.json"))
+                with atomic_write(wrote[-1]) as f:
+                    f.write(blob)
+            if archive_data is not None:
+                from ..recon import archive as arc
+                wrote.append(os.path.join(outdir, arc.FILE_NAME))
+                with atomic_write(wrote[-1]) as f:
+                    json.dump(archive_data, f, indent=1)
+        if args.out_file and blob:
             with atomic_write(args.out_file) as f:
                 f.write(blob)
-            saved = args.out_file
+            wrote.append(args.out_file)
     except OSError as e:
         print(f"could not write osint report: {e}", file=sys.stderr)
         return 2
     if args.json:
-        print(blob)
+        doc = result.to_dict() if result else {"host": host}
+        if archive_data is not None:
+            doc["archived_urls"] = archive_data            # redacted records; archived, not observed
+        print(json.dumps(doc, indent=2))
     else:
-        print(osint_mod.render_text(result))
-    if saved:
-        print(f"\nwrote {saved}", file=sys.stderr)
+        if result:
+            print(osint_mod.render_text(result))
+        if archive_data is not None:
+            from ..recon import archive as arc
+            print(("\n" if result else "") + arc.summary_text(archive_data))
+    if wrote:
+        print("\n" + "\n".join(f"wrote {w}" for w in wrote), file=sys.stderr)
         if args.webapp:
             mp = os.path.join(args.out, args.webapp, "model.json")
-            if os.path.exists(mp):
+            if os.path.exists(mp) and result:
                 try:
                     with open(mp, encoding="utf-8") as f:
                         model = from_dict(json.load(f))

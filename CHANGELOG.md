@@ -2,8 +2,23 @@
 
 ## Unreleased
 
+### Added
+
+- **Historical attack surface (`--archive`).** `build`, `crawl` and `osint` can ask the Wayback Machine (CDX,
+  `collapse=urlkey`, assets filtered server-side, paged up to a cap) and the newest Common Crawl indexes which
+  URLs they hold for the host. Nothing is sent to the host. URLs are redacted like captured traffic before
+  anything is written, templated like it, and kept as their own layer, never as endpoint nodes:
+  `ARCHIVED_ONLY`, `ARCHIVED_NOT_FOUND` (every archive record 404/410) or `ARCHIVED_AND_CAPTURED` (cites the
+  capture's requests). Answers are cached in `archive.json`, so a rebuild does not ask again
+  (`--archive-refresh` does). Limits: `--archive-cap`, `--archive-timeout`, `--archive-cc-indexes`.
+  `osint --archive-only` asks only the archives. The report gets a History view and an overview card,
+  `context.json` a capped `archived` section with `coverage.sections.archived`, and `query` answers
+  "what was archived but not seen now". See docs/archive.md.
+
 ### Changed
 
+- **`osint` refuses to run when `PROXY2MODEL_OFFLINE=1`**, which means no network at all. Before, the
+  variable only kept `build --osint` offline.
 - **crawl names the model after the domain** (`-w` defaults to `shop` for shop.example.com, as `browse`
   does; still `app` for an IP address or localhost) and accepts `--no-open` like `browse`.
 - **crawl and `browse --active` stop after 10 minutes by default** and build from what they have

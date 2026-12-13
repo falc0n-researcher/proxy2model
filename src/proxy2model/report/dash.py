@@ -397,6 +397,15 @@ function leadCard(p,i){
     <div class="y">${esc(l.why)}</div><div class="nx"><b>Do next</b>${esc(l.next)}</div></div>
     <div class="acts"><button class="abtn pri" data-open-ep="${esc(e.id)}">Open</button><button class="abtn" data-lead-map="${esc(e.id)}">On the map</button></div></div>`;
 }
+/* the archived surface beside the captured one; archived, never observed */
+function archiveCard(){
+  const A=D.archive;if(!A)return "";const c=A.counts||{};
+  return `<div class="dc"><div class="h">Historical surface <span class="tag-ext">ARCHIVED</span> <button class="lnk" data-goto="history">All ${c.templates||0} →</button></div><div class="b"><table class="dtbl"><tbody>
+   <tr data-goto="history"><td>Archived, not in this capture</td><td><b>${c.ARCHIVED_ONLY||0}</b></td></tr>
+   <tr data-goto="history"><td>Archive saw 404/410</td><td>${c.ARCHIVED_NOT_FOUND||0}</td></tr>
+   <tr data-goto="history"><td>Archived and in this capture</td><td>${c.ARCHIVED_AND_CAPTURED||0}</td></tr></tbody></table>
+   <div class="dnote">From public web archives for ${esc(A.host||"")}, not from the capture. Archived is not observed.</div></div></div>`;
+}
 function vOverview(){
   const st=c.api_state||{},both=st.BOTH||0,rt=st.RUNTIME_ONLY||0,so=st.STATIC_ONLY||0,eptot=both+rt+so;
   const hot=PRIO.filter(p=>p.sev==="hot").length,roles=D.roles||[],reqTot=EVL.length;
@@ -426,6 +435,7 @@ function vOverview(){
        <div class="r" data-goto="endpoints" data-seen="traffic"><span class="sw" style="background:var(--observed)"></span><span class="l">Traffic only</span><b>${rt}</b></div>
        <div class="r" data-goto="endpoints" data-seen="code"><span class="sw" style="background:var(--signal)"></span><span class="l">Code only</span><b>${so}</b></div></div></div></div></div>
     <div class="dc"><div class="h">Responses</div><div class="b">${stacked(stOrder)}</div></div>
+    ${archiveCard()}
     ${roles.length>1?`<div class="dc"><div class="h">Roles in this capture</div><div class="b"><div class="dtags">${roles.map(r=>`<span class="dtag"><b>${esc(r)}</b></span>`).join("")}</div><div class="dnote"><a href="#crossrole" data-goto="crossrole">See what each role reached →</a></div></div></div>`:""}
    </div></div>
 
