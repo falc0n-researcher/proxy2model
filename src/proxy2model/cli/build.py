@@ -366,7 +366,8 @@ def _collect_osint(args, m, osint_path: str) -> dict | None:
         _stage("warn", "osint", live.elapsed(), [f"failed ({e})"
                                                  + ("; keeping the last saved recon" if saved else "")])
         return saved
-    _stage(*_osint_lines(result), took=live.elapsed())
+    kind, name, lines = _osint_lines(result)
+    _stage(kind, name, live.elapsed(), lines)
     return result
 
 

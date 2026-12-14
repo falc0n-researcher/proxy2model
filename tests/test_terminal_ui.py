@@ -106,3 +106,27 @@ def test_failures_are_named_and_zero_counts_left_out():
     text = "\n".join(lines)
     assert "2× timeout /viewer/" in text and "1× ERR_CERT_AUTHORITY_INVALID /dicom/" in text
     assert "click" not in lines[0] and "blocked" not in text
+
+
+def test_osint_and_archive_stages_print_after_a_live_lookup(tmp_path, monkeypatch, capsys):
+    # the lookups themselves are stubbed: this is about what the build prints once they answer
+    import json
+    from proxy2model.cli import build as b
+    from proxy2model.recon import archive as arc, osint
+
+    sample = json.load(open("samples/osint-sample.json"))
+    monkeypatch.setattr(osint, "run", lambda host, **kw: SimpleNamespace(to_dict=lambda: sample))
+    monkeypatch.setattr(arc, "offline", lambda: False)
+    monkeypatch.setattr(arc, "collect", lambda host, **kw: {
+        "host": host, "records": [], "sources": {"wayback": {"records": 12, "capped": 12},
+                                                 "commoncrawl": {"error": "HTTP 504"}}})
+    monkeypatch.delenv("PROXY2MODEL_OFFLINE", raising=False)
+    monkeypatch.setattr(b, "_primary_host", lambda m: "shop.example.org")
+    monkeypatch.setattr(b, "_probe_host", lambda h: h)
+    args = SimpleNamespace(osint=True, osint_timeout=1, archive=True, archive_refresh=False, archive_cap=10,
+                           archive_timeout=1, archive_cc_indexes=1)
+    assert b._collect_osint(args, None, str(tmp_path / "osint.json")) == sample
+    b._collect_archive(args, None, str(tmp_path))
+    err = capsys.readouterr().err
+    assert "osint" in err and "TLSv1.3" in err and "7 subdomains" in err and "nginx" in err
+    assert "Wayback 12 URLs (capped)" in err and "Common Crawl: no answer (HTTP 504)" in err
