@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 2.4.0
+
+A terminal that says what the crawl will do, shows it working, and ends with what the result means; and
+models named after the whole host, so two apps on one domain never share one. Every command, option and
+field of 2.3.0 is kept; the default model name changed (see Changed).
 
 ### Changed
 
@@ -16,7 +20,8 @@
   prints each page as it is crawled and every skip count.
 - **crawl and browse name the model after the whole host** (`maxpacs.example.in`, `localhost-3000`; `www.`
   dropped, a non-default port kept), so two apps on one domain never share or overwrite a model. 2.3.0 used
-  the domain's first label (`example`).
+  the domain's first label (`example`); a model built under that name stays where it is, and `-w example`
+  still reaches it.
 
 ### Fixed
 
