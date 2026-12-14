@@ -43,7 +43,7 @@ import urllib.parse
 from collections import deque
 from xml.etree.ElementTree import Element, SubElement
 
-from .crawl import _UNSAFE, CrawlConfig, CrawlResult, Crawler, Task, _burp_mime
+from .crawl import _UNSAFE, _say, CrawlConfig, CrawlResult, Crawler, Task, _burp_mime
 from .redact import route_template, template_path
 
 _CANDIDATES = [
@@ -574,6 +574,7 @@ class BrowserCrawler(Crawler):
         self._dull_sig: set = set()      # controls (tag, label, link) that were dull: not clicked again anywhere
         self._dull_shape: dict = {}      # dull clicks per kind of element (tag, classes, parents)
         self._deadline = time.monotonic() + (cfg.max_seconds if cfg.max_seconds else 10 ** 9)
+        self._why = ""                                   # why the last page load failed
         self._before: set[str] = set()                   # tabs open before the crawl started
         self._journey_active = False                     # a scripted step is deliberate: no "looks destructive" filter
         self.screenshot: bytes | None = None
@@ -871,9 +872,17 @@ class BrowserCrawler(Crawler):
         return self._eval("location.href") or ""
 
     def _navigate(self, url: str) -> bool:
+        self.current = url
         try:
-            self._page("Page.navigate", {"url": url}, 25)
-        except (RuntimeError, TimeoutError):
+            res = self._page("Page.navigate", {"url": url}, 25) or {}
+        except TimeoutError:
+            self._why = "timeout"
+            return False
+        except RuntimeError as e:
+            self._why = str(e).split(": ", 1)[-1][:60]
+            return False
+        if res.get("errorText"):                         # the load itself failed: DNS, TLS, refused, aborted
+            self._why = res["errorText"].replace("net::", "")
             return False
         self._pump(0.2)
         self._settle()
@@ -1070,11 +1079,13 @@ class BrowserCrawler(Crawler):
                         self.stats["skipped_cap"] += 1
                         continue
                     if not self._navigate(url):
-                        self.stats["errors"] += 1
+                        if self._why != "ERR_BLOCKED_BY_CLIENT":    # that one is the scope guard, counted there
+                            self.stats["errors"] += 1
+                            self.fail(url, self._why or "could not load")
                         continue
                     self.stats["states"] += 1
                     if cfg.progress:
-                        print(f"crawl: [{self.stats['requests']} req] {url}", file=sys.stderr)
+                        print(f"  · {self.stats['requests']:>5} req  {url}", file=sys.stderr)
                     self._harvest(depth, queue, url)
                     if cfg.screenshot and self.screenshot is None:
                         self.screenshot = self._capture()
@@ -1087,6 +1098,9 @@ class BrowserCrawler(Crawler):
                     if self._key(self._state_url()) != self._key(url) and not self._navigate(url):
                         continue
                     self._interact(url, depth, queue)
+            self.left = len(queue) + len(todo)
+            self.ended = ("time" if time.monotonic() > self._deadline else
+                          "requests" if cfg.max_requests and self.stats["requests"] >= cfg.max_requests else "done")
             self._settle(0.3, 3)
             self._drain()
             self._sync_cookies()
@@ -1114,7 +1128,7 @@ class BrowserCrawler(Crawler):
                     self._journey_note(j, 0, "vars", str(e))
                     continue
                 if self.cfg.progress:
-                    print(f"crawl: journey {j.name!r} ({len(j.steps)} steps)", file=sys.stderr)
+                    print(f"  · journey {j.name!r} ({len(j.steps)} steps)", file=sys.stderr)
                 for n, step in enumerate(j.steps, 1):
                     kind = next(k for k in step if k in jy.STEPS)
                     self.stats["journey_steps"] += 1
@@ -1125,7 +1139,7 @@ class BrowserCrawler(Crawler):
                     except (jy.JourneyError, RuntimeError, TimeoutError) as e:
                         self._journey_note(j, n, kind, str(e))
                         if step.get("required"):
-                            print(f"crawl: journey {j.name!r} aborted at step {n} (required)", file=sys.stderr)
+                            _say("fail", f"journey {j.name!r} stopped at step {n}, a required step")
                             break
         finally:
             self._journey_active = False

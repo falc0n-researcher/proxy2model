@@ -71,6 +71,14 @@ def _archive_flags(p, full: bool = True) -> None:
                        help="ask the archives again instead of reusing the saved archive.json")
 
 
+def _verbosity(p) -> None:
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("-q", "--quiet", action="store_true",
+                   help="print only errors and the report path (for scripts)")
+    g.add_argument("-v", "--verbose", action="store_true",
+                   help="also print each page as it is crawled and every skip count")
+
+
 def _positive(v: str) -> int:
     try:
         n = int(v)
@@ -157,6 +165,7 @@ def _main(argv=None) -> int:
     b.add_argument("--osint-timeout", type=float, default=5.0, metavar="SEC",
                    help="per-lookup timeout for the build's OSINT (default: 5)")
     _archive_flags(b)
+    _verbosity(b)
     b.add_argument("--skip-tools", metavar="TOOLS",
                    help="Logger++ CSV: drop rows from these Burp tools (comma-separated), e.g. Scanner; "
                         "Caido: drop these sources, e.g. automate")
@@ -258,6 +267,7 @@ def _main(argv=None) -> int:
                     help="also run light external recon on the primary host (off by default)")
     cw.add_argument("--osint-timeout", type=float, default=5.0, metavar="SEC")
     _archive_flags(cw)
+    _verbosity(cw)
     cw.set_defaults(func=cmd_crawl)
 
     q = sub.add_parser("query", help="ask the model a factual question (no AI); try 'help'")
@@ -485,4 +495,5 @@ def _main(argv=None) -> int:
     if getattr(args, "func", None) is None:
         print(overview())
         return 1
+    ui.set_level(getattr(args, "quiet", False), getattr(args, "verbose", False))
     return args.func(args)

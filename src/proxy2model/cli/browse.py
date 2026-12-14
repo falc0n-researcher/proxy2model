@@ -21,7 +21,7 @@ from ..ingest.browser import CDP, WebSocket, find_chrome, launch_chrome, throwaw
 from ..ingest.crawl import CrawlConfig, in_scope
 from . import ui
 from .build import _claimed, _write_outputs
-from .common import _out_flag, _clear_inputs, _init_key, _inputs_dir
+from .common import _out_flag, _clear_inputs, _init_key, _inputs_dir, name_for_url
 
 
 def _ask(prompt: str, default: str = "") -> str:
@@ -71,7 +71,7 @@ def _settings(args) -> bool:
         args.scope = [_ask("Scope, comma-separated (*.example.com is the domain and its subdomains)", default)
                       if interactive else default]
     if not args.webapp:
-        default = "app" if _bare(host) else (registrable_domain(host) or host).split(".")[0]
+        default = name_for_url(args.url)
         args.webapp = _ask("Name for the model", default) if interactive else default
     if args.active is None:
         args.active = (_ask("Mode: passive (only what you browse) or active (also crawl in a background tab)",

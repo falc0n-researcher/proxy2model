@@ -7,6 +7,7 @@ import os
 import re
 import sqlite3
 import sys
+import time
 
 from ..report import shot
 from ..atomic import Batch, atomic_write
@@ -24,27 +25,16 @@ from . import ui
 from .history import _changes_since_previous
 from .common import (
     EXPORTS,
-    DEFAULT_INPUT, WriteFailed, _out_flag, _begin_build, _end_build, _set_marker, _init_key, _inputs_dir, _save_input, _stage_input, _drop_if_empty, _clear_inputs, _load_inputs, _scope,
+    DEFAULT_INPUT, WriteFailed, name_for_url, _out_flag, _begin_build, _end_build, _set_marker, _init_key, _inputs_dir, _save_input, _stage_input, _drop_if_empty, _clear_inputs, _load_inputs, _scope,
 )
-
-
-def _name_from_url(url: str) -> str:
-    from urllib.parse import urlsplit
-    from .browse import _bare
-    from ..core.domains import registrable_domain
-    try:
-        host = (urlsplit(url).hostname or "").lower()
-    except ValueError:
-        host = ""
-    return "app" if not host or _bare(host) else (registrable_domain(host) or host).split(".")[0] or "app"
 
 
 def _claimed(fn):
     """Run a build command with its output folder claimed: one build at a time, and what a stopped one left is
     cleared first. The claim stays only if the build stopped after graph.db took the new build."""
     def run(args) -> int:
-        if not args.webapp:                   # crawl, as browse names it: shop.example.co.uk -> example
-            args.webapp = _name_from_url(getattr(args, "url", "") or "")
+        if not args.webapp:                   # crawl, as browse names it: its whole host
+            args.webapp = name_for_url(getattr(args, "url", "") or "")
         outdir = os.path.join(args.out, args.webapp)
         try:
             os.makedirs(outdir, exist_ok=True)
@@ -150,6 +140,7 @@ def _write_outputs(args, outdir: str, replace_build: int | None = None, quiet: b
 
     Every file is written beside its target and they replace the old ones together, after graph.db has the
     build. `plan` (from `_load_inputs`) goes into place last."""
+    t0 = time.monotonic()
     all_ex, all_stats, merged = _load_inputs(outdir, plan)
 
     m = build(all_ex, name=args.webapp, seed_host=getattr(args, "seed_host", None), scope=_scope(args),
@@ -159,9 +150,11 @@ def _write_outputs(args, outdir: str, replace_build: int | None = None, quiet: b
         print(ui.warn(f"no captured host matched the scope ({', '.join(m.scope) or 'none'}); every "
                       "request was treated as third-party. Check --scope."), file=sys.stderr)
     osint_path = os.path.join(outdir, "osint.json")
+    tl = time.monotonic()
     osint_data = _collect_osint(args, m, osint_path)
     from ..core.archived import fold
     fold(m, _collect_archive(args, m, outdir))
+    args._lookups_took = time.monotonic() - tl
     try:
         picture = _pick_screenshot(args, outdir)
     except (OSError, ValueError) as e:
@@ -226,6 +219,7 @@ def _write_outputs(args, outdir: str, replace_build: int | None = None, quiet: b
         batch.abort()
         raise
 
+    args._build_took = time.monotonic() - t0 - getattr(args, "_lookups_took", 0)
     if quiet:
         args._model = m
         return 0
@@ -236,17 +230,24 @@ def _write_outputs(args, outdir: str, replace_build: int | None = None, quiet: b
 
 
 def _summary(args, outdir: str, m, stats: dict, merged: list[str]) -> str:
-    """What the build read, what the model holds, where everything went, and what to run next."""
+    """What the build read, what the model holds, what it means, where the report is and what to run next."""
     c = m.counts()
     st = c["api_state"]
+    report = os.path.join(outdir.rstrip("/"), "report.html")
+    if ui.LEVEL == 0:
+        return report
+    crawled = getattr(args, "func", None) is cmd_crawl or hasattr(args, "_notes")
     source = getattr(args, "log", None) or getattr(args, "url", None) or "saved inputs"
     # input names are roles, except the untagged ones; browser sessions save as browse[-ROLE]
     roles = sorted({n.split("-", 1)[1] if n.startswith(("browse-", "live-")) else n for n in merged}
                    - {DEFAULT_INPUT, "browse", "live"})
-    lines = ["", ui.title("build", args.webapp), "",
-             ui.row("input", str(source))]
-    if roles:
-        lines.append(ui.row("roles", ", ".join(roles) + ui.style("  (merged into one model)", "dim")))
+    lines = []
+    if not crawled:                                       # crawl printed its own header before it started
+        lines += ["", ui.title("build", args.webapp), "", ui.row("input", str(source)),
+                  ui.row("scope", ", ".join(m.scope) or "none")]
+    if roles and not crawled:
+        lines.append(ui.row("role" if len(roles) == 1 else "roles", ", ".join(roles)
+                            + (ui.style("  merged into one model", "dim") if len(roles) > 1 else "")))
     account = capture_account(m)
     if account["rejected"]:
         lines.append(ui.row("skipped", f"{account['rejected']} of {account['records']} records: "
@@ -260,34 +261,48 @@ def _summary(args, outdir: str, m, stats: dict, merged: list[str]) -> str:
         what = [f"{scripts} script{'' if scripts == 1 else 's'} not read"] if scripts else []
         what += [k for u in unread if u.type == "BODIES_NOT_READ" for k in u.we_know]
         lines.append(ui.row("unread", "; ".join(what)))
+    took = getattr(args, "_build_took", None)
+    lines += ["" if not crawled else None,
+              ui.stage("ok", "model", took, [f"{ui.plural(stats.get('parsed', 0), 'request')} read"
+                                             + (f" · roles {', '.join(roles)} merged"
+                                                if crawled and len(roles) > 1 else "")]),
+              ""]
+    called = st.get("RUNTIME_ONLY", 0) + st.get("BOTH", 0)
+    named = st.get("STATIC_ONLY", 0)
     unclear = [u for u in m.unknowns if u.type == "REFERENCE_AMBIGUOUS"]
-    lines += [
-        ui.row("scope", ", ".join(m.scope) or "none"),
-        "",
-        ui.row("model", "   ".join([ui.stat(stats.get("parsed", 0), "request"), ui.stat(c["hosts"], "host"), ui.stat(c["routes"], "route"),
-                                    ui.stat(c["endpoints"], "API"), ui.stat(c["parameters"], "param"),
-                                    ui.stat(c["unknowns"], "unknown")])),
-        ui.row("APIs", f"{st.get('RUNTIME_ONLY', 0)} seen in traffic only · "
-                       f"{st.get('STATIC_ONLY', 0)} in code only · {st.get('BOTH', 0)} both"
-                       + (f"\n{len(unclear)} path(s) in code fit more than one API (see gaps)" if unclear else "")),
-        *([ui.row("archived", f"{m.archive['counts']['ARCHIVED_ONLY']} archived only · "
-                              f"{m.archive['counts']['ARCHIVED_NOT_FOUND']} archive saw 404/410 · "
-                              f"{m.archive['counts']['ARCHIVED_AND_CAPTURED']} also in this capture"
-                              + ui.style("  (public archives, not observed)", "dim"))] if m.archive else []),
-        "",
-        ui.row("output", ui.style(outdir.rstrip("/") + "/", "bold") + "\n" + ui.files([
-            ("report.html", "open in a browser"),
-            ("model.json", "the model and the request behind every claim"),
-            ("model.v1.json", "the same, in the stable v1 schema for other tools"),
-            ("openapi.json", "the observed API, OpenAPI 3.0"),
-            ("context.json", "what to hand an AI instead of raw traffic"),
-            ("graph.db", "the model as a SQLite graph"),
-            (EXPORTS + "/", "graph.json · graph.graphml · build.svg"),
-        ])),
-        "",
-        ui.row("next", f"proxy2model query {args.webapp} help{_out_flag(args)}"),
-    ]
-    return "\n".join(lines)
+    found = [f"{ui.plural(called, 'API')} called in traffic"]
+    if named:
+        found.append(f"{ui.num(named)} only named in code, not reached")
+    lines.append(ui.row("found", "  ·  ".join([ui.stat(c["endpoints"], "API"), ui.stat(c["routes"], "route"),
+                                                ui.stat(c["hosts"], "host"), ui.stat(c["parameters"], "param"),
+                                                ui.stat(c["unknowns"], "unknown")])
+                        + "\n" + " · ".join(found)
+                        + (f"\n{len(unclear)} path(s) in code fit more than one API (see gaps)" if unclear else "")))
+    if m.archive:
+        a = m.archive["counts"]
+        lines.append(ui.row("archived", (f"{a['ARCHIVED_ONLY']} archived only · {a['ARCHIVED_NOT_FOUND']} archive "
+                                         f"saw 404/410 · {a['ARCHIVED_AND_CAPTURED']} also in this capture"
+                                         if sum(a.values()) else "the archives hold no URLs for this host")
+                            + ui.style("  public archives, not observed", "dim")))
+    notes = list(getattr(args, "_notes", []) or [])
+    import textwrap
+    for n in notes:                                       # `  ! note    text`, wrapped under its own text
+        body = textwrap.wrap(n, max(40, min(ui.width(), 110) - 12), break_on_hyphens=False) or [""]
+        lines.append("  " + ui.style("!", "yellow", "bold") + " " + ui.style("note".ljust(6), "dim") + "  " + body[0])
+        lines += [" " * 12 + b for b in body[1:]]
+    nxt = [f"proxy2model gaps {args.webapp}{_out_flag(args)}", f"proxy2model query {args.webapp} help{_out_flag(args)}"]
+    if len(roles) > 1:
+        nxt.append(f"proxy2model cross-role {args.webapp} --low ROLE --high ROLE{_out_flag(args)}"
+                   + ui.style(f"   roles: {', '.join(roles)}", "dim"))
+    if m.archive:
+        nxt.append(f"proxy2model query {args.webapp} archived{_out_flag(args)}")
+    lines += ["",
+              ui.row("report", ui.style(report, "bold")),
+              ui.row("files", ui.style(" · ".join(["context.json", "openapi.json", "model.json", "model.v1.json",
+                                                   "graph.db", EXPORTS + "/"]), "dim")),
+              ui.row("next", nxt[0]),
+              *[" " * 12 + x for x in nxt[1:]]]
+    return "\n".join(x for x in lines if x is not None)
 
 
 def _pick_screenshot(args, outdir: str):
@@ -337,20 +352,52 @@ def _collect_osint(args, m, osint_path: str) -> dict | None:
         return saved
     host = _probe_host(_primary_host(m))
     if host is None:
-        print("osint: skipped (no public hostname among first-party hosts)", file=sys.stderr)
+        _stage("skip", "osint", None, ["skipped: no public hostname among the first-party hosts"])
         return saved
     from ..recon import osint as osint_mod
-    print(f"osint: probing {host} — DNS, TLS, headers, CT logs, RDAP "
-          f"(PROXY2MODEL_OFFLINE=1 forces offline)", file=sys.stderr)
+    live = ui.Live(lambda t: f"osint     {host}: DNS · TLS · headers · CT logs · RDAP")
     try:
-        result = osint_mod.run(host, timeout=args.osint_timeout, want_ports=False,
-                               want_subdomains=True).to_dict()
+        with live:
+            result = osint_mod.run(host, timeout=args.osint_timeout, want_ports=False,
+                                   want_subdomains=True).to_dict()
         with atomic_write(osint_path) as f:
             json.dump(result, f, indent=2)
-        return result
     except Exception as e:                                   # fail soft: recon is optional
-        print(f"osint: failed ({e}); continuing without fresh recon", file=sys.stderr)
+        _stage("warn", "osint", live.elapsed(), [f"failed ({e})"
+                                                 + ("; keeping the last saved recon" if saved else "")])
         return saved
+    _stage(*_osint_lines(result), took=live.elapsed())
+    return result
+
+
+def _stage(kind: str, name: str, took: float | None, lines: list[str]) -> None:
+    if ui.LEVEL or kind == "fail":
+        print(ui.stage(kind, name, took, lines), file=sys.stderr, flush=True)
+
+
+def _osint_lines(r: dict) -> tuple:
+    """("ok"|"warn", "osint", lines): what the lookups found, and which got no answer."""
+    got, missing = [], []
+    dns = r.get("dns") or {}
+    (got if dns else missing).append("DNS" + (f" {', '.join(k for k, v in dns.items() if v)}" if dns else ""))
+    tls = r.get("tls") or {}
+    if tls.get("tls_version"):
+        days = tls.get("days_until_expiry")
+        got.append(f"{tls['tls_version']}" + (f", certificate {days} days left" if isinstance(days, int) else ""))
+    else:
+        missing.append("TLS")
+    http = r.get("http") or {}
+    (got.append(f"HTTP {http['status']}") if http.get("status") else missing.append("HTTP"))
+    subs = (r.get("subdomains") or {}).get("count")
+    (got.append(ui.plural(subs, "subdomain")) if isinstance(subs, int) else missing.append("CT logs"))
+    (got.append("RDAP") if r.get("registration") else missing.append("RDAP"))
+    lines = [" · ".join(got) or "nothing answered"]
+    tech = [t.get("name") for t in r.get("technology") or [] if t.get("name")]
+    if tech:
+        lines.append(ui.style("tech", "dim") + "  " + ", ".join(tech[:6]) + (" …" if len(tech) > 6 else ""))
+    if missing:
+        lines.append(ui.style("no answer", "dim") + "  " + ", ".join(missing))
+    return ("warn" if missing else "ok"), "osint", lines
 
 
 def _collect_archive(args, m, outdir: str) -> dict | None:
@@ -364,30 +411,41 @@ def _collect_archive(args, m, outdir: str) -> dict | None:
     if not getattr(args, "archive", False):
         return saved
     if arc.offline():
-        print("archive: skipped (PROXY2MODEL_OFFLINE=1)" + ("; using the saved archive.json" if saved else ""),
-              file=sys.stderr)
+        _stage("skip", "archive", None, ["skipped: PROXY2MODEL_OFFLINE=1"
+                                         + ("; using the saved archive.json" if saved else "")])
         return saved
     host = _probe_host(_primary_host(m))
     if host is None:
-        print("archive: skipped (no public hostname among first-party hosts)", file=sys.stderr)
+        _stage("skip", "archive", None, ["skipped: no public hostname among the first-party hosts"])
         return saved
     if saved and saved.get("host") == host and not getattr(args, "archive_refresh", False):
-        print(f"archive: using the saved {arc.FILE_NAME} for {host} "
-              f"(collected {saved.get('collected_at')}; --archive-refresh asks again)", file=sys.stderr)
+        _stage("ok", "archive", None, [f"{ui.plural(len(saved.get('records') or []), 'URL')} saved "
+                                       f"{str(saved.get('collected_at', ''))[:10]} "
+                                       + ui.style("(--archive-refresh asks again)", "dim")])
         return saved
-    print(f"archive: asking the Wayback Machine and Common Crawl which URLs they hold for {host} "
-          f"(nothing is sent to {host}; PROXY2MODEL_OFFLINE=1 forces offline)", file=sys.stderr)
+    live = ui.Live(lambda t: f"archive   which URLs the Wayback Machine and Common Crawl hold for {host}")
     try:
-        data = arc.collect(host, cap=args.archive_cap, timeout=args.archive_timeout,
-                           cc_indexes_n=args.archive_cc_indexes)
+        with live:
+            data = arc.collect(host, cap=args.archive_cap, timeout=args.archive_timeout,
+                               cc_indexes_n=args.archive_cc_indexes)
     except Exception as e:                                   # fail soft: history is optional
-        print(f"archive: failed ({e}); continuing without fresh archive data", file=sys.stderr)
+        _stage("warn", "archive", live.elapsed(), [f"failed ({e})"
+                                                   + ("; keeping the saved archive.json" if saved else "")])
         return saved
-    for name, s in data["sources"].items():
-        if s.get("error"):
-            print(f"archive: {name}: {s['error']}", file=sys.stderr)
+    names = {"wayback": "Wayback", "commoncrawl": "Common Crawl"}
+    parts = []
+    for name, src in data["sources"].items():
+        label = names.get(name, name)
+        if src.get("error"):
+            parts.append(f"{label}: no answer ({src['error']})")
+        else:
+            n = src.get("records", 0)
+            parts.append(f"{label} {ui.plural(n, 'URL')}" + (" (capped)" if src.get("capped") else ""))
+    failed = any(src.get("error") for src in data["sources"].values())
+    _stage("warn" if failed else "ok", "archive", live.elapsed(),
+           [" · ".join(parts), ui.style("nothing was sent to " + host, "dim")])
     if not data["records"] and all(s.get("error") for s in data["sources"].values()) and saved:
-        print("archive: every source failed; keeping the saved archive.json", file=sys.stderr)
+        _stage("skip", "archive", None, ["every source failed; keeping the saved archive.json"])
         return saved
     try:
         with atomic_write(path) as f:
@@ -479,68 +537,52 @@ def cmd_crawl(args) -> int:
             auth_storage=args.auth_storage, local_storage=local_storage,
             per_template_cap=args.per_template_cap, journeys=journeys, journey_vars=journey_vars,
             journey_only=args.journey_only, max_assets=args.max_assets,
-            screenshot=_wants_screenshot(args, headers, cookies, journeys, local_storage))
+            screenshot=_wants_screenshot(args, headers, cookies, journeys, local_storage),
+            progress=ui.LEVEL == 2)
         crawler = crawl_mod.make_crawler(cfg)
     except ValueError as e:
         print(f"crawl: {e}", file=sys.stderr)
         return 2
     browser_mode = bool(getattr(crawler, "chrome", None))
-    mode = ("a real browser (JavaScript on; clicks and benign form fills; "
-            + ("read-only" if cfg.read_only else "in-scope POST/PUT/DELETE the app itself makes are allowed")
-            + ")") if browser_mode else ("static: GET only" if not cfg.submit_forms
-                                           else "static: GET + benign form posts")
-    print(f"crawl: {args.url}  scope: {', '.join(crawler.scope)}  mode: {mode}  "
-          f"(budget {cfg.max_requests or 'unlimited'} requests, depth {cfg.max_depth})", file=sys.stderr)
+    from . import crawl_view
+    if ui.LEVEL:
+        print(crawl_view.header(args, cfg, crawler, browser_mode), file=sys.stderr)
+    stopped = None
+    live = ui.Live(crawl_view.live(crawler, cfg, browser_mode))
     try:
-        res = crawler.run()
+        with live:
+            res = crawler.run()
     except KeyboardInterrupt as e:
         if type(e).__name__ == "_Stopped":          # SIGTERM stops; Ctrl-C keeps what was fetched
             raise
-        print("crawl: interrupted; building from what was fetched", file=sys.stderr)
+        stopped = "interrupted (Ctrl-C): building from what was fetched"
         res = crawl_mod.CrawlResult(crawler.items, crawler.stats, crawler.forms, crawler.scope)
     except (ConnectionError, RuntimeError, TimeoutError, OSError) as e:
         # Chrome crashed, was closed, or could not start: no traceback; keep what was fetched
         what = "the browser stopped" if browser_mode else "the crawl stopped"
         if not crawler.items:
-            print(f"crawl: {what} before anything was fetched ({e})", file=sys.stderr)
-            if browser_mode:
-                print("crawl: try --headful to watch it, or --browser off for the static crawler", file=sys.stderr)
+            print(ui.stage("fail", "crawl", live.elapsed(), [f"{what} before anything was fetched ({e})"]
+                           + (["try --headful to watch it, or --browser off for the static crawler"]
+                              if browser_mode else [])), file=sys.stderr)
             return 2
-        print(f"crawl: {what} ({e}); building from the {len(crawler.items)} requests fetched so far",
-              file=sys.stderr)
+        stopped = f"{what} ({e}): building from the {ui.plural(len(crawler.items), 'request')} fetched so far"
         res = crawl_mod.CrawlResult(crawler.items, crawler.stats, crawler.forms, crawler.scope)
-    st = res.stats
-    print(f"crawl: {st['requests']} requests ({st['pages']} pages, {st['assets']} assets, "
-          f"{st['js_probes']} API/code calls) · {st['forms_found']} forms · "
-          f"skipped: {st['skipped_out_of_scope']} out of scope, {st['skipped_unsafe']} unsafe-looking, "
-          f"{st['skipped_duplicate']} duplicate, {st['skipped_cap']} over a cap · "
-          f"{st['errors']} errors", file=sys.stderr)
-    if journeys:
-        print(f"crawl: journeys — {st['journey_steps'] - st['journey_failed']} of {st['journey_steps']} "
-              f"steps ran cleanly", file=sys.stderr)
-    if st.get("browser"):
-        print(f"crawl: browser — {st['states']} page states, {st['clicks']} clicks, "
-              f"{st['forms_submitted']} forms submitted, blocked before sending: "
-              f"{st['blocked_scope']} out of scope, {st['blocked_unsafe']} unsafe-looking, "
-              f"{st['blocked_method']} non-GET (read-only), {st.get('blocked_asset_cap', 0)} over the asset cap, "
-              f"{st['dialogs_dismissed']} dialogs dismissed, {st.get('tabs_closed', 0)} new tabs closed before loading, "
-              f"{st.get('clicks_skipped_dull', 0)} look-alike clicks skipped",
-              file=sys.stderr)
-    if st["js_refs_not_requested"]:
-        print(f"crawl: {st['js_refs_not_requested']} code reference(s) name a non-GET method "
-              "and were not sent", file=sys.stderr)
+    mark, lines, notes = crawl_view.result(crawler, res, cfg, browser_mode, stopped)
+    if ui.LEVEL or mark == "fail":
+        print(ui.stage(mark, "crawl", live.elapsed(), lines), file=sys.stderr)
+    args._notes = notes
     if args.save_xml:
         try:
             with atomic_write(args.save_xml) as f:
                 f.write(crawl_mod.to_burp_xml(res.items))
-            print(f"wrote {args.save_xml} (Burp 'Save items' format; holds raw values, "
-                  "unlike every proxy2model output)", file=sys.stderr)
+            ui.say("warn", f"wrote {args.save_xml}: Burp 'Save items' format with raw values, "
+                           "unlike every proxy2model output")
         except OSError as e:
             print(f"could not write {args.save_xml}: {e}", file=sys.stderr)
     args._shot = ("image/jpeg", res.screenshot) if getattr(res, "screenshot", None) else None
     pstats: dict = {}
     exchanges = list(parse_elements(res.items, source="crawl", role=args.role, stats=pstats))
     if not exchanges:
-        print("crawl: nothing was fetched — is the target reachable?", file=sys.stderr)
+        ui.say("fail", "nothing was fetched: is the target reachable?")
         return 2
     return _build_from(args, exchanges, pstats)

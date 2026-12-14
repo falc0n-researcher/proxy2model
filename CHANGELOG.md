@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Terminal output, redesigned for `crawl` and `build`.** A header says what the crawl will do (target, scope,
+  mode, limits, sign-in, role) before it sends anything. While it runs, one live line redraws in place with
+  the elapsed time, a bar against the nearer limit, counts and the page being worked on; piped or in CI it
+  prints a plain line every 15 seconds instead, with no control codes. Each stage (crawl, osint, archive,
+  model) ends in one `✓`/`!`/`✗` line with its duration. Zero counts are left out, failures say why
+  (`2× timeout /viewer/`), and notes say what a result means: a login wall when only one page was reached, a
+  limit hit while pages were still loading, forms found but none sent. The summary ends with the report
+  path, the other files on one line, and the next commands.
+- **`-q` and `-v` on `crawl` and `build`.** `-q` prints only errors and the report path, for scripts; `-v`
+  prints each page as it is crawled and every skip count.
+- **crawl and browse name the model after the whole host** (`maxpacs.example.in`, `localhost-3000`; `www.`
+  dropped, a non-default port kept), so two apps on one domain never share or overwrite a model. 2.3.0 used
+  the domain's first label (`example`).
+
+### Fixed
+
+- **crawl without a browser ignored `--max-seconds`**; it now stops at the time limit like the browser
+  crawl.
+- **A page the browser could not load** (certificate, DNS, refused) was counted as loaded and never
+  explained; it now counts as a failure with its reason.
+
 ## 2.3.0
 
 A historical attack surface from public web archives, a crawl that submits forms on single-page apps and

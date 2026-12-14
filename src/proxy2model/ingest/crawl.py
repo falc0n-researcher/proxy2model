@@ -48,6 +48,31 @@ from ..core.domains import registrable_domain
 from .extract import extract_js_refs
 from .redact import route_template, template_path
 
+
+def _say(kind: str, msg: str) -> None:
+    """A line about the crawl on stderr, in the CLI's style (`  ! login answered 401; ...`)."""
+    from ..cli import ui
+    ui.say(kind, msg)
+
+
+def _why(e: BaseException) -> str:
+    """Why a request got no answer, in a few words."""
+    if isinstance(e, ssl.SSLCertVerificationError):
+        return "certificate not trusted (--insecure accepts it)"
+    if isinstance(e, ssl.SSLError):
+        return "TLS handshake failed"
+    if isinstance(e, TimeoutError) or "timed out" in str(e):
+        return "timeout"
+    if isinstance(e, ConnectionRefusedError):
+        return "connection refused"
+    if isinstance(e, ConnectionResetError):
+        return "connection reset"
+    if type(e).__name__ == "gaierror":
+        return "DNS lookup failed"
+    if isinstance(e, http.client.HTTPException):
+        return "bad HTTP response"
+    return type(e).__name__
+
 _UNSAFE = re.compile(
     r"(?i)(log-?out|sign-?out|log-?off|delete|remove|destroy|unsubscribe|deactivate|"
     r"erase|erasure|reset-?db|shutdown|drop|purge|wipe|truncate|factory-?reset|"
@@ -236,6 +261,11 @@ class Crawler:
         self._disallow: list[str] = []
         self._ctx = ssl._create_unverified_context() if cfg.insecure else ssl.create_default_context()
         self.stats.update({"journey_steps": 0, "journey_failed": 0})
+        self.current = ""                  # the page being worked on, for a progress line
+        self.failures: list = []           # (why, url) of requests that got no answer, the first 50
+        self.ended = "done"                # done | time | requests: why the crawl stopped
+        self.left = 0                      # pages still queued when it stopped
+        self._deadline = time.monotonic() + (cfg.max_seconds if cfg.max_seconds else 10 ** 9)
         self.journey_log: list[str] = []
 
     # ---------------------------------------------------------------- scope --
@@ -282,6 +312,7 @@ class Crawler:
 
     def fetch(self, task: Task):
         """One request. Returns (Element, status, resp_headers dict, decoded body bytes) or None."""
+        self.current = task.url
         u = urllib.parse.urlsplit(task.url)
         host = u.hostname.lower()
         port = u.port or (443 if u.scheme == "https" else 80)
@@ -318,8 +349,9 @@ class Crawler:
             rheaders = resp.getheaders()
             status = resp.status
             conn.close()
-        except (OSError, http.client.HTTPException, ssl.SSLError):
+        except (OSError, http.client.HTTPException, ssl.SSLError) as e:
             self.stats["errors"] += 1
+            self.fail(task.url, _why(e))
             return None
         self._store_cookies(host, rheaders)
         kept = [(k, v) for k, v in rheaders if k.lower() not in ("transfer-encoding", "content-length")]
@@ -485,14 +517,15 @@ class Crawler:
         cfg = self.cfg
         url = self._normalise(cfg.start, cfg.auth_login)
         if not url or not self.in_scope(url):
-            print(f"crawl: --auth-login {cfg.auth_login!r} is outside the crawl scope", file=sys.stderr)
+            _say("warn", f"--auth-login {cfg.auth_login!r} is outside the crawl scope; crawling signed out")
             return False
         task = Task("POST", url, 0, cfg.start, "seed", (cfg.auth_body or "{}").encode(), "application/json")
         self.seen.add(("POST", urllib.parse.urlsplit(url).scheme, urllib.parse.urlsplit(url).netloc.lower(),
                        urllib.parse.urlsplit(url).path, urllib.parse.urlsplit(url).query))
         got = self.fetch(task)
         if got is None:
-            print("crawl: login request failed", file=sys.stderr)
+            _say("warn", f"sign-in got no answer ({self.failures[-1][0] if self.failures else 'no response'}); "
+                         "crawling signed out")
             return False
         item, status, low, body = got
         self.items.append(item)
@@ -504,12 +537,14 @@ class Crawler:
                     node = node[int(part)] if isinstance(node, list) else node[part]
                 self.headers[cfg.auth_header] = (f"{cfg.auth_scheme} {node}" if cfg.auth_scheme else str(node))
             except (ValueError, KeyError, IndexError, TypeError):
-                print(f"crawl: login answered {status} but no token at {cfg.auth_token!r}; "
-                      "crawling without it", file=sys.stderr)
+                _say("warn", f"sign-in answered {status} but has no token at {cfg.auth_token!r}; "
+                             "crawling signed out")
                 return False
         elif not (200 <= status < 300):
-            print(f"crawl: login answered {status}; crawling without it", file=sys.stderr)
+            _say("warn", f"sign-in answered {status}; crawling signed out")
             return False
+        _say("ok", f"signed in: POST {urllib.parse.urlsplit(url).path} answered {status}"
+                   + (", token set" if cfg.auth_token else ""))
         return True
 
     # ----------------------------------------------------------------- run ---
@@ -518,7 +553,7 @@ class Crawler:
         line = f"journey {j.name!r} step {n} ({kind}): {msg}"
         self.journey_log.append(line)
         self.stats["journey_failed"] += 1
-        print(f"crawl: {line}", file=sys.stderr)
+        _say("fail", line)
 
     def _run_journeys_static(self) -> None:
         """goto / request / set_header / set_cookie over plain HTTP; the rest need a browser."""
@@ -600,6 +635,10 @@ class Crawler:
         self._journey_fetch(spec.get("method", "GET"), url, body, ctype, variables,
                             spec.get("extract") or {}, spec.get("expect"), spec.get("headers"))
 
+    def fail(self, url: str, why: str) -> None:
+        if len(self.failures) < 50:
+            self.failures.append((why, url))
+
     def run(self) -> CrawlResult:
         cfg = self.cfg
         if cfg.auth_login:
@@ -617,7 +656,8 @@ class Crawler:
                 frontier.append(Task("GET", origin + extra, 0, None, kind))
 
         with ThreadPoolExecutor(max_workers=max(1, min(cfg.threads, 8))) as pool:
-            while frontier and (not cfg.max_requests or self.stats["requests"] < cfg.max_requests):
+            while frontier and (not cfg.max_requests or self.stats["requests"] < cfg.max_requests) \
+                    and time.monotonic() < self._deadline:
                 room = (cfg.max_requests - self.stats["requests"]) if cfg.max_requests else len(frontier)
                 batch, frontier = frontier[:room], frontier[room:]
                 nxt: list[Task] = list(frontier)
@@ -636,12 +676,12 @@ class Crawler:
                             if self._admit("GET", sm, "sitemap"):
                                 nxt.append(Task("GET", sm, 0, task.url, "sitemap"))
                     nxt.extend(self._discover(task, status, low, body))
-                    if cfg.progress and self.stats["requests"] % 25 == 0:
-                        print(f"crawl: {self.stats['requests']} requests, {len(nxt)} queued",
-                              file=sys.stderr)
+                    if cfg.progress:
+                        print(f"  · {self.stats['requests']:>5} req  {status}  {task.url}", file=sys.stderr)
                 frontier = nxt
-        if frontier:
-            self.stats["skipped_cap"] += len(frontier)
+        self.left = len(frontier)
+        self.ended = ("time" if time.monotonic() >= self._deadline else
+                      "requests" if cfg.max_requests and self.stats["requests"] >= cfg.max_requests else "done")
         return CrawlResult(self.items, self.stats, self.forms, self.scope)
 
 
@@ -668,6 +708,6 @@ def make_crawler(cfg: CrawlConfig):
             return BrowserCrawler(cfg, chrome)
         if cfg.browser == "on":
             raise ValueError("no Chrome/Chromium found for --browser on (install one, or pass --chrome PATH)")
-        print("crawl: no Chrome/Chromium found; using the static crawler (no JavaScript). "
-              "Install one, or pass --chrome PATH, for a JavaScript-enabled crawl.", file=sys.stderr)
+        _say("warn", "no Chrome/Chromium found: crawling without JavaScript. "
+                     "Install one, or pass --chrome PATH, for a real browser")
     return Crawler(cfg)

@@ -269,8 +269,14 @@ def test_a_browser_that_dies_mid_crawl_keeps_what_was_fetched(server, tmp_path, 
     assert "before anything was fetched (Chrome exited" in capsys.readouterr().err
 
 
-def test_crawl_names_the_model_after_the_domain_as_browse_does():
-    from proxy2model.cli.build import _name_from_url
-    assert _name_from_url("https://shop.example.co.uk/") == "example"
-    assert _name_from_url("https://juice-shop.herokuapp.com/") == "juice-shop"
-    assert _name_from_url("http://127.0.0.1:3000/") == _name_from_url("http://localhost/") == "app"
+def test_crawl_and_browse_name_the_model_after_the_whole_host():
+    # two apps on one domain must never share (and overwrite) a model
+    from proxy2model.cli.common import name_for_url
+    assert name_for_url("https://maxpacs.example.in/") == "maxpacs.example.in"
+    assert name_for_url("https://portal.example.in/x") == "portal.example.in"
+    assert name_for_url("https://www.example.com/") == "example.com"
+    assert name_for_url("https://shop.example.com:8443/") == "shop.example.com-8443"
+    assert name_for_url("https://shop.example.com:443/") == "shop.example.com"
+    assert name_for_url("http://127.0.0.1:3000/") == "127.0.0.1-3000"
+    assert name_for_url("http://localhost/") == "localhost"
+    assert name_for_url("http://[::1]:8080/") == "ipv6-1-8080"

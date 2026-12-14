@@ -47,6 +47,27 @@ def _at_least(n: int, what: str):
     return check
 
 
+def name_for_url(url: str) -> str:
+    """The model name for a start URL: its whole host, so two apps on one domain never share a model.
+
+    `https://maxpacs.maxhealthcare.in/` -> `maxpacs.maxhealthcare.in`, `https://www.example.com/` -> `example.com`,
+    a port that is not the scheme's default is kept: `http://127.0.0.1:3000/` -> `127.0.0.1-3000`."""
+    from urllib.parse import urlsplit
+    try:
+        u = urlsplit(url if "://" in url else "http://" + url)
+        host, port = (u.hostname or "").lower().strip("[]"), u.port
+    except ValueError:
+        return "app"
+    if ":" in host:                                   # an IPv6 address
+        host = "ipv6-" + host
+    if host.startswith("www.") and host.count(".") >= 2:
+        host = host[4:]
+    if port and port != {"http": 80, "https": 443}.get(u.scheme):
+        host += f"-{port}"
+    name = re.sub(r"-{2,}", "-", re.sub(r"[^a-z0-9._-]+", "-", host)).strip(".-_")[:64].rstrip(".-_")
+    return name if _NAME_RE.match(name or "") else "app"
+
+
 def _name(kind: str):
     def check(value: str) -> str:
         if not _NAME_RE.match(value):

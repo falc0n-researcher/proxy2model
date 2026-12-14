@@ -1,0 +1,108 @@
+"""The terminal output: stage lines, the live progress line, verbosity and the notes a crawl ends with."""
+
+import io
+import sys
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from proxy2model.cli import crawl_view, ui
+
+
+@pytest.fixture(autouse=True)
+def normal_level():
+    ui.set_level()
+    yield
+    ui.set_level()
+
+
+def test_clip_counts_only_visible_characters():
+    assert ui.clip("abcdefghij", 5) == "abcd…"
+    assert ui.clip("short", 10) == "short"
+    coloured = "\x1b[1mabcdefghij\x1b[0m"
+    assert ui._SGR.sub("", ui.clip(coloured, 5)) == "abcd…"
+
+
+def test_durations_read_like_a_clock():
+    assert [ui.duration(x) for x in (0.42, 21, 309, 3725)] == ["0.4s", "21s", "5:09", "1:02:05"]
+
+
+def test_stage_lines_align_their_continuations():
+    out = ui.stage("ok", "crawl", 12, ["28 requests", "ended  nothing left"]).split("\n")
+    assert out[0].startswith("  ✓ crawl") and out[0].endswith("28 requests")
+    assert out[1].index("ended") == out[0].index("28 requests")
+
+
+class Tty(io.StringIO):
+    def isatty(self):
+        return True
+
+
+def test_live_line_redraws_in_place_on_a_terminal_and_keeps_other_output_above(monkeypatch):
+    tty = Tty()
+    monkeypatch.setattr(sys, "stderr", tty)
+    monkeypatch.delenv("TERM", raising=False)
+    with ui.Live(lambda t: "crawling \x1b]0;evil\x07 /x"):
+        time.sleep(0.35)
+        print("a message", file=sys.stderr)
+        time.sleep(0.25)
+    raw = tty.getvalue()
+    assert raw.count("\r\033[2K") >= 3                      # redrawn, not appended
+    assert "a message\n" in raw and "\x1b]0;" not in raw     # a page's control codes are shown, not obeyed
+    assert raw.endswith("\r\033[2K") and sys.stderr is tty   # wiped at the end, stderr given back
+
+
+def test_live_line_is_plain_text_now_and_then_when_piped(monkeypatch):
+    pipe = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", pipe)
+    with ui.Live(lambda t: "crawling 3 req", every=0.1):
+        time.sleep(0.35)
+    lines = pipe.getvalue().splitlines()
+    assert 2 <= len(lines) <= 4 and all(l == "  … crawling 3 req" for l in lines)
+
+
+def test_quiet_prints_no_live_line_and_no_notes(monkeypatch):
+    pipe = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", pipe)
+    ui.set_level(quiet=True)
+    with ui.Live(lambda t: "crawling", every=0.05):
+        time.sleep(0.2)
+    ui.say("warn", "a warning")
+    ui.say("fail", "a failure")
+    assert pipe.getvalue() == "  ✗ a failure\n"
+
+
+def _crawl(stats, **kw):
+    base = {"requests": 0, "pages": 0, "assets": 0, "js_probes": 0, "errors": 0, "skipped_out_of_scope": 0,
+            "skipped_unsafe": 0, "skipped_duplicate": 0, "skipped_cap": 0, "forms_found": 0,
+            "forms_submitted": 0, "js_refs_not_requested": 0, "journey_steps": 0, "journey_failed": 0,
+            "states": 0, "clicks": 0}
+    crawler = SimpleNamespace(left=kw.pop("left", 0), ended=kw.pop("ended", "done"), failures=kw.pop("failures", []))
+    cfg = SimpleNamespace(**{"auth_login": None, "cookies": {}, "headers": {}, "local_storage": {}, "journeys": [],
+                             "journey_only": False, "no_forms": False, "read_only": False, "no_interact": False,
+                             "max_seconds": 600, "max_requests": 3000, **kw})
+    return crawl_view.result(crawler, SimpleNamespace(stats={**base, **stats}), cfg, True, None)
+
+
+def test_one_page_state_signed_out_reads_as_a_login_wall():
+    mark, lines, notes = _crawl({"requests": 28, "states": 1, "clicks": 2})
+    assert mark == "warn" and any("login wall" in n for n in notes)
+    mark, lines, notes = _crawl({"requests": 28, "states": 1}, cookies={"s": "1"})
+    assert not any("login wall" in n for n in notes) and any("sign-in worked" in n for n in notes)
+
+
+def test_a_limit_hit_before_any_click_says_why_nothing_was_submitted():
+    _, lines, notes = _crawl({"requests": 180, "states": 40, "forms_found": 10}, left=46, ended="time")
+    assert any("nothing was clicked" in n and "--max-seconds" in n for n in notes)
+    assert not any("none sent" in n for n in notes)          # the forms were never reached, not refused
+    assert any("time limit" in l and "46 pages still queued" in l for l in lines)
+
+
+def test_failures_are_named_and_zero_counts_left_out():
+    mark, lines, notes = _crawl({"requests": 30, "states": 5, "errors": 3},
+                                failures=[("timeout", "https://a/viewer/"), ("timeout", "https://a/viewer/2"),
+                                          ("ERR_CERT_AUTHORITY_INVALID", "https://a/dicom/")])
+    text = "\n".join(lines)
+    assert "2× timeout /viewer/" in text and "1× ERR_CERT_AUTHORITY_INVALID /dicom/" in text
+    assert "click" not in lines[0] and "blocked" not in text
