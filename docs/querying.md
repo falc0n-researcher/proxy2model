@@ -4,17 +4,21 @@
 
 ```
 $ proxy2model query shop "code vs runtime"
-APIs: 10 endpoints
-  BOTH         6
-  STATIC_ONLY  1
-  RUNTIME_ONLY 3
-    static-only  * /api/admin/audit  ev_4
+code vs runtime: 10 endpoints
+  STATE         ENDPOINTS  MEANING
+  BOTH                  6  named in code and called in traffic
+  STATIC_ONLY           1  named in code, never called in this capture
+  RUNTIME_ONLY          3  called in traffic, not found in the code read
+
+only named in code (never called in this capture)
+  METHOD  PATH              EVIDENCE
+  *       /api/admin/audit  ev_4
 
 searched: 17 requests from burp-history-sample.xml · scope example.com
 Source: Knowledge Graph · Model call: none
 ```
 
-Every line cites the request behind it. `*` means the code names the path but not the method.
+Every line cites the request behind it. `*` means the code names the path but not the method. Lists are tables with an UPPERCASE header row. On a terminal they are coloured: the state, the status class (2xx, 4xx, 5xx) and the evidence ids. Piped, redirected or with `NO_COLOR` set, the same columns come out as plain text, which is also what the MCP server returns.
 
 | Intent | Answers |
 | --- | --- |
@@ -25,7 +29,7 @@ Every line cites the request behind it. `*` means the code names the path but no
 | `provenance /api/checkout` | where an endpoint was seen |
 | `third-parties` | off-scope hosts |
 | `auth-surface` | credentials, roles, cookie flags |
-| `unknowns` | what the capture could not answer |
+| `unknowns` | the open questions: what the capture could not answer |
 | `entity-evidence <name>` | evidence ids behind any node |
 | `archived` | paths public web archives hold, by state; "what was archived but not seen now" (needs a build with `--archive`, see [archive.md](archive.md)) |
 

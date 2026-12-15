@@ -14,9 +14,12 @@ from __future__ import annotations
 import json
 import re
 import urllib.parse
+from collections import Counter
 
 from . import ask
 from .model import PRIV_RE, TELEMETRY_RE, Model, capture_account, describe_rejected
+from .table import table
+
 
 SOURCE = "Source: Knowledge Graph · Model call: none"
 
@@ -90,7 +93,9 @@ def _blind(m: Model, code: bool = False, bodies: bool = False) -> list[str]:
 
 def _done(m: Model, lines: list[str], limits=(), none: bool = False) -> str:
     """Close an answer with its scope and its limits. `none`: it found nothing, which proves nothing."""
-    lines = [*lines, _searched(m), *(f"limit: {x}" for x in limits)]
+    while lines and not lines[-1].strip():
+        lines = lines[:-1]
+    lines = [*lines, "", _searched(m), *(f"limit: {x}" for x in limits)]
     if none:
         lines.append("absence = a gap in observation, never a statement about the target")
     return "\n".join([*lines, SOURCE])
@@ -180,6 +185,12 @@ def _archived_for(m: Model, node_id: str) -> list[dict]:
             or node_id in (t.get("named_in_code") or [])]
 
 
+def _where(e: dict) -> str:
+    """`lab.har #2`: the file and record an evidence id was read from."""
+    src = e.get("source") or ""
+    return f"{src} #{e['item'] + 1}" if "." in src and e.get("item", -1) >= 0 else (src or "—")
+
+
 def _receipt(e: dict) -> str:
     """`ev_2 403 (lab.har record 2)`"""
     src = e.get("source") or ""
@@ -191,13 +202,10 @@ def _receipt(e: dict) -> str:
 def _endpoint_card(m: Model, n, entries: dict) -> tuple[list[str], list[str]]:
     a, lines, limits = n.attrs, [], []
     lines.append(f"endpoint {n.label}  [{a.get('api_state')}]")
-    lines.append(f"  evidence    {', '.join(f'ev_{i}' for i in n.evidence[:8])}")
     seen = [entries[i] for i in n.evidence if i in entries and entries[i]["method"] == a.get("method")
             and entries[i]["host"] == a.get("host") and entries[i]["path"] == a.get("path")]
-    if seen:
-        lines.append(f"  requested   {len(seen)} time{'' if len(seen) == 1 else 's'}: "
-                     + ", ".join(map(_receipt, seen[:6])) + (" …" if len(seen) > 6 else ""))
-    else:
+    if not seen:
+        lines.append(f"  evidence    {', '.join(f'ev_{i}' for i in n.evidence[:8]) or 'none'}")
         lines.append("  requested   never in this capture")
         limits.append(f"{n.label}: code that names a path may never run, so this does not show it is live")
     st = a.get("statuses") or []
@@ -226,6 +234,12 @@ def _endpoint_card(m: Model, n, entries: dict) -> tuple[list[str], list[str]]:
             src = m.nodes.get(e.src)
             lines.append(f"  {e.type.lower():<11} from {src.label if src else e.src}"
                          f"  [{e.state}]  ev_{e.evidence[0] if e.evidence else '?'}")
+    if seen:
+        lines.append(f"  requested   {len(seen)} time{'' if len(seen) == 1 else 's'}"
+                     + (f", the first {min(len(seen), 8)} below" if len(seen) > 8 else ""))
+        lines += table(("evidence", "status", "role", "from"),
+                       ((f"ev_{e['id']}", e.get("status") or "?", e.get("role") or "—", _where(e)) for e in seen[:8]),
+                       indent=4)
     return lines, limits
 
 
@@ -257,20 +271,38 @@ def _about_path(m: Model, path: str, method: str | None, want_route: bool) -> st
     return _done(m, lines, limits)
 
 
+def _mp(n) -> tuple[str, str]:
+    """An endpoint's method and path, as two cells."""
+    method = n.attrs.get("method")
+    if method and n.label.startswith(method + " "):
+        return method, n.label[len(method) + 1:]
+    head, _, rest = n.label.partition(" ")
+    if rest and (head == "*" or head.isupper()):            # `* /api/x`: named in code, method unknown
+        return head, rest
+    return method or "", n.label
+
+
+def _by_state(eps) -> str:
+    c = Counter(n.attrs.get("api_state") or "RUNTIME_ONLY" for n in eps)
+    words = {"RUNTIME_ONLY": "runtime only", "BOTH": "in code and traffic", "STATIC_ONLY": "only named in code"}
+    return " · ".join(f"{c[k]} {words[k]}" for k in ("BOTH", "RUNTIME_ONLY", "STATIC_ONLY") if c[k])
+
+
 def _list_apis(m: Model) -> str:
-    eps = sorted(_endpoints(m), key=lambda n: n.label)
-    lines = [f"{len(eps)} endpoints"]
-    for n in eps:
-        lines.append(f"  {n.label}  [{n.attrs.get('api_state')}]  "
-                     f"{n.attrs.get('statuses', [])}  {_ev(n)}")
+    eps = sorted(_endpoints(m), key=lambda n: (n.attrs.get("path") or n.label, n.attrs.get("method") or ""))
+    lines = [f"{len(eps)} endpoints" + (f"  ({_by_state(eps)})" if eps else "")]
+    if eps:
+        lines += table(("method", "path", "state", "status", "evidence"),
+                       ((*_mp(n), n.attrs.get("api_state"), " ".join(map(str, n.attrs.get("statuses") or [])),
+                         _ev(n)) for n in eps), cap={1: 90})
     return _done(m, lines, _blind(m, code=True), none=not eps)
 
 
 def _list_routes(m: Model) -> str:
     rs = sorted((n for n in m.nodes.values() if n.type == "route"), key=lambda n: n.label)
     lines = [f"{len(rs)} routes"]
-    for n in rs:
-        lines.append(f"  {n.label}  {_ev(n)}")
+    if rs:
+        lines += table(("route", "evidence"), ((n.label, _ev(n)) for n in rs), cap={0: 100})
     return _done(m, lines, _blind(m), none=not rs)
 
 
@@ -288,7 +320,7 @@ def _route_apis(m: Model, arg: str) -> str:
     r = routes[0]
     scripts = {e.dst for e in m.edges if e.src == r.id and e.type == "INCLUDES"}
     lines = [f"route {r.label}"]
-    seen = set()
+    seen, rows = set(), []
     for e in m.edges:
         if e.type not in ("CALLS", "REFERENCES") or e.dst in seen:
             continue
@@ -302,8 +334,9 @@ def _route_apis(m: Model, arg: str) -> str:
         else:
             continue
         seen.add(e.dst)
-        lines.append(f"  {dst.label}  [{e.state}] {via}  "
-                     f"ev_{e.evidence[0] if e.evidence else '?'}")
+        rows.append((*_mp(dst), e.state, via, f"ev_{e.evidence[0] if e.evidence else '?'}"))
+    if rows:
+        lines += table(("method", "path", "edge", "via", "evidence"), sorted(rows, key=lambda r: (r[1], r[0])))
     if not seen:
         lines.append("  no API linked to this route in the capture")
     return _done(m, lines, _blind(m, code=True), none=not seen)
@@ -368,54 +401,61 @@ def _reconcile(m: Model) -> str:
     states: dict[str, list] = {"BOTH": [], "STATIC_ONLY": [], "RUNTIME_ONLY": []}
     for e in eps:
         states.setdefault(e.attrs.get("api_state", "RUNTIME_ONLY"), []).append(e)
-    lines = [f"APIs: {len(eps)} endpoints"]
-    for st in ("BOTH", "STATIC_ONLY", "RUNTIME_ONLY"):
-        lines.append(f"  {st:<12} {len(states[st])}")
+    lines = [f"code vs runtime: {len(eps)} endpoints"]
     unclear = sum(1 for e in states["RUNTIME_ONLY"] if e.attrs.get("path_named"))
-    if unclear:
-        lines.append(f"               {unclear} of these on a path code names without saying which call")
+    lines += table(("state", "endpoints", "meaning"), (
+        ("BOTH", len(states["BOTH"]), "named in code and called in traffic"),
+        ("STATIC_ONLY", len(states["STATIC_ONLY"]), "named in code, never called in this capture"),
+        ("RUNTIME_ONLY", len(states["RUNTIME_ONLY"]), "called in traffic, not found in the code read"
+         + (f" ({unclear} on a path code names without saying which call)" if unclear else ""))), right=(1,))
     static = sorted(states["STATIC_ONLY"], key=lambda n: n.label)
-    for e in static[:20]:
-        lines.append(f"    static-only  {e.label}  {_ev(e)}")
+    if static:
+        lines += ["", "only named in code (never called in this capture)"]
+        lines += table(("method", "path", "evidence"), ((*_mp(e), _ev(e)) for e in static[:20]))
     if len(static) > 20:
-        lines.append(f"    … {len(static) - 20} more (see context.json)")
-    return _done(m, [*lines, ""], _blind(m, code=True), none=not eps)
+        lines.append(f"  … {len(static) - 20} more (see context.json)")
+    return _done(m, lines, _blind(m, code=True), none=not eps)
 
 
 def _unknowns(m: Model) -> str:
     from .methodology import rank_gaps
     gaps = rank_gaps(m)["gaps"]
-    lines = [f"{len(gaps)} named unknowns"]
+    lines = [f"{len(gaps)} open question{'' if len(gaps) == 1 else 's'} (what the capture could not answer)"]
     kinds: dict[str, int] = {}
     for g in gaps:
         kinds[g["type"]] = kinds.get(g["type"], 0) + 1
     if len(gaps) > 20:
         lines.append("  " + " · ".join(f"{n} {k}" for k, n in sorted(kinds.items(), key=lambda x: (-x[1], x[0]))))
-    for g in gaps[:20]:
-        lines.append(f"  {g['type']:<34} {g['entity'][:50]}")
+    if gaps:
+        lines += table(("kind", "about"), ((g["type"], g["entity"]) for g in gaps[:20]), cap={1: 90})
     if len(gaps) > 20:
         lines.append(f"  … {len(gaps) - 20} more (proxy2model gaps {m.name})")
-    lines += ["", "absence = a gap in observation, never a statement about the target"]
-    return _done(m, lines)
+    return _done(m, lines, none=True)            # every unknown is a gap in observation
 
 
 def _parameters(m: Model) -> str:
-    lines = ["parameters by endpoint (names only — values are never stored)"]
-    for n in sorted(_endpoints(m), key=lambda n: n.label):
+    rows = []
+    for n in sorted(_endpoints(m), key=lambda n: (n.attrs.get("path") or n.label, n.attrs.get("method") or "")):
         params = _params(m, n.id)
         if params:
-            lines.append(f"  {n.label}  {_ev(n)}")
-            lines.append(f"      {', '.join(params[:15])}" + (f" … {len(params) - 15} more" if len(params) > 15 else ""))
-    none = len(lines) == 1
+            rows.append((*_mp(n), ", ".join(params[:15]) + (f" … {len(params) - 15} more" if len(params) > 15 else ""),
+                         _ev(n)))
+    lines = [f"parameters on {len(rows)} endpoint{'' if len(rows) == 1 else 's'} (names only, values are never stored)"]
+    none = not rows
+    if rows:
+        lines += table(("method", "path", "parameters", "evidence"), rows, cap={1: 70, 2: 80})
     return _done(m, lines + (["  none"] if none else []), _blind(m, bodies=True), none=none)
 
 
 def _secrets(m: Model) -> str:
-    lines = [f"{len(m.secrets)} distinct masked values (kind · length · entropy · seen)"]
-    for s in sorted(m.secrets, key=lambda s: (-s["count"], s["kind"]))[:20]:
-        ev = ", ".join(f"ev_{i}" for i in s["evidence"][:3])
-        lines.append(f"  {s['kind']:<22} {s['length']:>4} chars  {s['entropy']:.2f} bits/char"
-                     f"  ×{s['count']}  {ev}")
+    lines = [f"{len(m.secrets)} distinct masked values"]
+    if m.secrets:
+        by_kind = Counter(s["kind"] for s in m.secrets)
+        lines[0] += "  (" + " · ".join(f"{n} {k}" for k, n in by_kind.most_common()) + ")"
+        lines += table(("kind", "length", "bits/char", "seen", "evidence"),
+                       ((s["kind"], s["length"], f"{s['entropy']:.2f}", f"×{s['count']}",
+                         ", ".join(f"ev_{i}" for i in s["evidence"][:3]))
+                        for s in sorted(m.secrets, key=lambda s: (-s["count"], s["kind"]))[:20]), right=(1, 2, 3))
     if len(m.secrets) > 20:
         lines.append(f"  … {len(m.secrets) - 20} more (see context.json)")
     lines.append("values are never stored; fingerprints are keyed hashes")
@@ -423,22 +463,25 @@ def _secrets(m: Model) -> str:
 
 
 def _auth_surface(m: Model) -> str:
-    lines = [f"roles: {', '.join(sorted(m.roles)) or 'none tagged'}"]
+    lines = [f"auth surface · roles: {', '.join(sorted(m.roles)) or 'none tagged'}"]
     auth = sorted((n for n in m.nodes.values() if n.type == "auth"), key=lambda n: n.label)
     cookies = sorted((n for n in m.nodes.values() if n.type == "cookie"), key=lambda n: n.label)
+    rows = []
     for n in auth:
         used = sum(1 for e in m.edges if e.dst == n.id)
-        lines.append(f"  auth    {n.label}  on {used} endpoint(s)  {_ev(n)}")
+        rows.append(("credential", n.label, f"sent to {used} endpoint{'' if used == 1 else 's'}", _ev(n)))
     for n in cookies:
         a = n.attrs
         flags = [f for f, on in (("HttpOnly", a.get("httponly")), ("Secure", a.get("secure"))) if on]
         missing = [f for f, on in (("HttpOnly", a.get("httponly")), ("Secure", a.get("secure"))) if not on]
-        lines.append(f"  cookie  {n.label}  set {'+'.join(flags) or 'no flags'}"
+        rows.append(("cookie", n.label, f"set {'+'.join(flags) or 'no flags'}"
                      f"{' · missing ' + '+'.join(missing) if missing else ''}"
-                     f" · SameSite={a.get('samesite') or 'unset'}  {_ev(n)}")
+                     f" · SameSite={a.get('samesite') or 'unset'}", _ev(n)))
     anon = [n for n in _endpoints(m) if n.attrs.get("anonymous_requests") and n.attrs.get("credentials")]
     for n in sorted(anon, key=lambda n: n.label)[:10]:
-        lines.append(f"  mixed   {n.label} seen with and without credentials  {_ev(n)}")
+        rows.append(("mixed", n.label, "seen with and without credentials", _ev(n)))
+    if rows:
+        lines += table(("kind", "name", "detail", "evidence"), rows, cap={1: 60})
     limits = _blind(m)
     if anon or not auth:
         limits.insert(0, "no credential in the capture does not prove anonymous access, an export can drop it")
@@ -450,9 +493,9 @@ def _auth_surface(m: Model) -> str:
 def _privileged(m: Model) -> str:
     eps = sorted((n for n in _endpoints(m) if PRIV_RE.search(n.attrs.get("path", ""))), key=lambda n: n.label)
     lines = [f"{len(eps)} privileged-looking endpoints (path heuristic)"]
-    for n in eps:
-        who = f" reached by {', '.join(n.roles)}" if n.roles else ""
-        lines.append(f"  {n.label}  [{n.attrs.get('api_state')}]{who}  {_ev(n)}")
+    if eps:
+        lines += table(("method", "path", "state", "roles", "evidence"),
+                       ((*_mp(n), n.attrs.get("api_state"), ", ".join(n.roles) or "—", _ev(n)) for n in eps))
     return _done(m, lines, ["judged by the words in a path, not by what the endpoint does", *_blind(m, code=True)],
                  none=not eps)
 
@@ -460,8 +503,10 @@ def _privileged(m: Model) -> str:
 def _errors(m: Model) -> str:
     eps = [n for n in _endpoints(m) if n.attrs.get("statuses") and all(s >= 400 for s in n.attrs["statuses"])]
     lines = [f"{len(eps)} endpoints only ever returned errors"]
-    for n in sorted(eps, key=lambda n: n.label):
-        lines.append(f"  {n.label}  {n.attrs['statuses']}  {_ev(n)}")
+    if eps:
+        lines += table(("method", "path", "status", "evidence"),
+                       ((*_mp(n), " ".join(map(str, n.attrs["statuses"])), _ev(n))
+                        for n in sorted(eps, key=lambda n: (n.attrs.get("path") or "", n.label))))
     some = sum(1 for n in _endpoints(m) if n not in eps and any(s >= 400 for s in n.attrs.get("statuses") or []))
     if some:
         lines.append(f"  {some} more returned errors only some of the time (q: resp.code.gte:400)")
@@ -471,8 +516,9 @@ def _errors(m: Model) -> str:
 def _third_parties(m: Model) -> str:
     tps = sorted((n for n in m.nodes.values() if n.type == "third_party"), key=lambda n: n.label)
     lines = [f"{len(tps)} third parties"]
-    for t in tps[:30]:
-        lines.append(f"  {t.label}  {t.attrs.get('requests', 0)} request(s)  {_ev(t)}")
+    if tps:
+        lines += table(("host", "requests", "evidence"),
+                       ((t.label, t.attrs.get("requests", 0), _ev(t)) for t in tps[:30]), right=(1,))
     if len(tps) > 30:
         lines.append(f"  … {len(tps) - 30} more (see context.json)")
     return _done(m, lines, _blind(m, code=True), none=not tps)
@@ -481,11 +527,12 @@ def _third_parties(m: Model) -> str:
 def _shape(m: Model) -> str:
     lines: list[str] = []
     c = m.counts()
-    lines.append(f"{m.name} — model shape  (scope: {', '.join(m.scope) or '?'})")
-    lines.append(f"  hosts {c['hosts']} · routes {c['routes']} · APIs {c['endpoints']} · scripts {c['scripts']}")
-    lines.append(f"  third parties {c['third_parties']} · roles {c['roles']} · auth {c['auth']}"
-                 f" · cookies {c['cookies']} · unknowns {c['unknowns']}")
-    lines.append("  try: proxy2model query <app> help")
+    lines.append(f"{m.name} · model shape · scope {', '.join(m.scope) or '?'}")
+    grid = (("APIs", c["endpoints"], "auth", c["auth"]), ("routes", c["routes"], "cookies", c["cookies"]),
+            ("hosts", c["hosts"], "roles", c["roles"]), ("scripts", c["scripts"], "unknowns", c["unknowns"]),
+            ("third parties", c["third_parties"], "", ""))
+    lines += [f"  {a:<14}{b:>5}      {x:<9}{'' if y == '' else f'{y:>5}'}".rstrip() for a, b, x, y in grid]
+    lines.append(f"  try: proxy2model query {m.name} help")
     return _done(m, lines, _blind(m))
 
 
@@ -506,7 +553,7 @@ def _archived(m: Model) -> str:
     if not arc:
         return "\n".join([
             f"no archive lookup is stored for the {m.name} model, so this cannot be answered.",
-            "  rebuild with --archive: it asks the Wayback Machine and Common Crawl which URLs they hold",
+            "  rebuild with --archive: it asks the Wayback Machine which URLs it holds",
             "  for the primary host (nothing is sent to the host itself), or run",
             f"  proxy2model osint HOST --archive-only -w {m.name} --yes, then build again.", SOURCE])
     c, primary = arc.get("counts") or {}, _primary(m)
@@ -514,7 +561,7 @@ def _archived(m: Model) -> str:
     sources = arc.get("sources") or {}
     failed = {k: s["error"] for k, s in sources.items() if s.get("error")}
     if not items:                                     # say what the archives answered, not a table of zeros
-        names = {"wayback": "the Wayback Machine", "commoncrawl": "Common Crawl"}
+        names = {"wayback": "the Wayback Machine"}
         said = []
         for k, s in sources.items():
             if s.get("error"):

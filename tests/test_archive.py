@@ -1,6 +1,6 @@
 """The historical attack surface: public web archives beside the capture, never mistaken for it.
 
-No test touches the network: `archive._get` is replaced by a router over recorded CDX / Common Crawl
+No test touches the network: `archive._get` is replaced by a router over recorded Wayback CDX
 responses in tests/data.
 """
 
@@ -38,14 +38,8 @@ class Router:
     def __call__(self, url, timeout):
         self.calls.append(url)
         assert HOST + "/" not in url.split("?")[0], "an archive lookup must never request the host itself"
-        if "collinfo" in url:
-            return _read("archive-cc-collinfo.json")
         if url.startswith(arc.WAYBACK_CDX):
             return _read("archive-wayback-page2.json" if "resumeKey=" in url else "archive-wayback-page1.json")
-        if "CC-MAIN-2026-47-index" in url:
-            return _read("archive-cc-index.ndjson")
-        if "CC-MAIN-2026-43-index" in url:
-            raise urllib.error.HTTPError(url, 404, "No Captures found", {}, None)
         raise AssertionError(f"unexpected request {url}")
 
 
@@ -78,12 +72,12 @@ def by_path(layer):
 
 # ------------------------------------------------------------ collection -----
 
-def test_collect_pages_wayback_and_asks_two_newest_cc_indexes(online):
+def test_collect_pages_wayback_and_asks_nothing_else(online):
     data = arc.collect(HOST)
-    wb, cc = data["sources"]["wayback"], data["sources"]["commoncrawl"]
-    assert wb["pages"] == 2 and wb["records"] == 12 and "error" not in wb
-    assert cc["indexes"] == ["CC-MAIN-2026-47", "CC-MAIN-2026-43"]          # newest two; a 404 is "none held"
-    assert not any("2026-39" in u for u in online.calls)
+    wb = data["sources"]["wayback"]
+    assert list(data["sources"]) == ["wayback"]
+    assert wb["pages"] == 2 and wb["records"] == 16 and "error" not in wb
+    assert all(u.startswith(arc.WAYBACK_CDX) for u in online.calls)       # Common Crawl is no longer asked
     first = next(u for u in online.calls if u.startswith(arc.WAYBACK_CDX))
     for want in ("collapse=urlkey", "fl=original%2Ctimestamp%2Cstatuscode%2Cmimetype", "filter=%21mimetype",
                  "showResumeKey=true"):
@@ -113,7 +107,6 @@ def test_load_re_redacts_a_hand_written_cache(tmp_path):
 def test_caps_bound_every_source(online):
     data = arc.collect(HOST, cap=3)
     assert data["sources"]["wayback"]["records"] == 3 and data["sources"]["wayback"]["capped"] == 3
-    assert data["sources"]["commoncrawl"]["records"] == 3 and data["sources"]["commoncrawl"]["capped"] == 3
     assert sum(1 for u in online.calls if u.startswith(arc.WAYBACK_CDX)) == 1   # the cap stops paging
     assert "limit=3" in online.calls[0]
 
@@ -128,7 +121,6 @@ def test_a_failing_source_is_recorded_not_raised(monkeypatch):
     data = arc.collect(HOST)
     assert data["records"] == []
     assert data["sources"]["wayback"]["error"] == "HTTP 503"
-    assert "HTTP 503" in data["sources"]["commoncrawl"]["error"]
 
 
 def test_offline_means_no_network_at_all(monkeypatch):
@@ -144,7 +136,7 @@ def test_offline_means_no_network_at_all(monkeypatch):
 def test_templates_match_the_models_own_templating(online):
     t = by_path({"templates": archived.templates_of(arc.collect(HOST))})
     users = t["/api/Users/{id}"]
-    assert users["urls"] == 3 and users["sources"] == ["commoncrawl", "wayback"]
+    assert users["urls"] == 3 and users["sources"] == ["wayback"]
     assert users["first_seen"] == "2017-01-02" and users["last_seen"] == "2026-11-01"
     assert users["kind"] == "endpoint"
     assert t["/"]["records"] == 2                                  # http:80 and https fold into one host
@@ -220,7 +212,7 @@ def test_context_has_a_capped_archived_section(tmp_path, online):
     assert sec == {"total": 10, "included": 3, "omitted": 7, "complete": False, "selection": sec["selection"]}
     assert ctx["archived"][0]["state"] == "ARCHIVED_ONLY" and ctx["archived"][0]["id"] == "arc_1"
     assert any("archived" in r and "never observed" in r for r in ctx["rules"])
-    assert ctx["archive"]["provenance"].startswith("public web archives")
+    assert ctx["archive"]["provenance"].startswith("public web archive (Wayback")
     full = json.load(open(os.path.join(built(tmp_path, "--archive"), "context.json")))
     cap = next(a for a in full["archived"] if a["state"] == "ARCHIVED_AND_CAPTURED" and a["evidence"])
     assert all(e in full["evidence"] for e in cap["evidence"])     # every ev_N cited resolves
@@ -310,7 +302,7 @@ def test_history_view_and_ask_box_render_in_a_real_browser(tmp_path, online):
 # ------------------------------------------------------------------ busy archives, asking again --------
 
 def test_a_busy_archive_is_asked_again_and_a_real_answer_is_final(monkeypatch):
-    # Common Crawl answered 504 and then "No Captures found" for the same query: retry the first, not the second
+    # a busy archive (504, a dropped connection) is asked again; a real answer is final
     monkeypatch.delenv("PROXY2MODEL_OFFLINE", raising=False)
     monkeypatch.setattr(arc, "_sleep", lambda s: None)
     answers = iter([urllib.error.HTTPError("u", 504, "Gateway Time-out", {}, None),
@@ -333,7 +325,7 @@ def test_a_busy_archive_is_asked_again_and_a_real_answer_is_final(monkeypatch):
     calls.clear()
     monkeypatch.setattr(arc, "_get", gone)
     with pytest.raises(urllib.error.HTTPError):
-        arc._fetch("https://index.commoncrawl.org/x", 1)
+        arc._fetch(arc.WAYBACK_CDX + "?url=x", 1)
     assert len(calls) == 1                                    # an answer is not retried
 
 
@@ -353,11 +345,8 @@ def test_nothing_archived_is_said_plainly(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(arc, "_sleep", lambda s: None)
 
     def none(url, timeout):
-        if "collinfo" in url:
-            return _read("archive-cc-collinfo.json")
-        if url.startswith(arc.WAYBACK_CDX):
-            return "[]"
-        raise urllib.error.HTTPError(url, 404, "No Captures found", {}, None)
+        assert url.startswith(arc.WAYBACK_CDX)
+        return "[]"
     monkeypatch.setattr(arc, "_get", none)
     out = str(tmp_path / "o")
     assert main([capture(tmp_path), "-w", "app", "--out", out, "--archive"]) == 0
@@ -365,3 +354,13 @@ def test_nothing_archived_is_said_plainly(tmp_path, monkeypatch, capsys):
     assert main(["query", "app", "archived", "--out", out]) == 0
     text = capsys.readouterr().out
     assert f"no public archive holds a URL for {HOST}" in text and "ARCHIVED_ONLY" not in text
+
+
+def test_common_crawl_rows_in_an_older_archive_json_are_dropped(tmp_path):
+    p = tmp_path / "archive.json"
+    p.write_text(json.dumps({"kind": "archive", "host": HOST,
+                             "sources": {"wayback": {"records": 1}, "commoncrawl": {"records": 1}},
+                             "records": [{"source": "wayback", "url": f"https://{HOST}/a", "ts": "20200101000000"},
+                                         {"source": "commoncrawl", "url": f"https://{HOST}/b", "ts": "20200101000000"}]}))
+    data = arc.load(str(p))
+    assert [r["url"] for r in data["records"]] == [f"https://{HOST}/a"] and list(data["sources"]) == ["wayback"]

@@ -51,7 +51,7 @@ def test_cli_gaps(tmp_path, capsys):
     capsys.readouterr()
     assert main(["gaps", "shop", "--out", str(out)]) == 0
     text = capsys.readouterr().out
-    assert "ranked by how much resolving each" in text
+    assert "ranked by how much answering each" in text
     assert main(["gaps", "shop", "--out", str(out), "--json"]) == 0
     assert "gaps" in json.loads(capsys.readouterr().out)
 

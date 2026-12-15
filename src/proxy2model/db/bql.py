@@ -698,9 +698,8 @@ def render_text(res: Result, width: int = 44) -> str:
         fmt = lambda row: "  ".join(
             (v if len(v) <= w else v[:w - 1] + "…").ljust(w) for v, w in zip(row, widths)
         ).rstrip()
-        lines.append(fmt(cols))
-        lines.append(fmt(["-" * w for w in widths]))
-        lines.extend(fmt(row) for row in cells)
+        lines.append("  " + fmt([c.upper() for c in cols]))       # an UPPERCASE header row, as every table here
+        lines.extend("  " + fmt(row) for row in cells)
         lines.append("")
     lines.append(res.note)
     return "\n".join(lines)

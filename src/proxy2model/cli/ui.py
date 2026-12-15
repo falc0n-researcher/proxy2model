@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import os
 import re
 import shutil
@@ -10,7 +11,8 @@ import sys
 import threading
 import time
 
-_CODES = {"bold": "1", "dim": "2", "accent": "38;5;208", "green": "32", "yellow": "33", "red": "31", "cyan": "36"}
+_CODES = {"bold": "1", "dim": "2", "accent": "38;5;208", "green": "32", "yellow": "33", "red": "31", "cyan": "36",
+          "magenta": "35", "blue": "34"}
 
 
 # Names in a capture are written by the site: one holding an escape code could clear the screen, rename the window
@@ -269,3 +271,128 @@ class Live:
                     self._raw.flush()
                 sys.stderr = self._outer
         return False
+
+
+# ------------------------------------------------------------------ painting plain answers ----------------
+#
+# Answers are plain text (core/table.py): the same text goes to a pipe, a file and an MCP client. On a terminal
+# `paint` colours it, reading what each table column holds from its UPPERCASE header. Nothing is added or
+# removed, so a painted answer says exactly what the plain one does.
+
+_STATE = {"BOTH": "green", "RUNTIME_ONLY": "cyan", "STATIC_ONLY": "yellow", "ARCHIVED_ONLY": "magenta",
+          "ARCHIVED_AND_CAPTURED": "green", "ARCHIVED_NOT_FOUND": "dim", "OBSERVED": "green", "INFERRED": "yellow",
+          "yes": "green", "no": "dim", "open": "yellow", "ok": "green", "skip": "dim", "error": "red", "failed": "red"}
+_FOOT = ("searched:", "limit:", "Source:", "absence =", "values are never", "archived =", "note:")
+_HEADING = re.compile(r"^[A-Z][A-Z0-9 _/&'-]{2,}(?:\s+[—(].*)?$")
+_HEADER_WORD = re.compile(r"^[A-Z][A-Z0-9_./-]*$")
+_LABEL = re.compile(r"^(\s+)(known|unknown|why|next|how|via|reached|try|read as|ask again|note|ended|"
+                    r"compare two|evidence|roles?|scope|input|first|last|sources?):(\s)")
+_EV = re.compile(r"\b(?:ev|arc)_\d+\b|\bev_\?")
+_STATUS_TOK = re.compile(r"\b([1-5]\d\d)\b")
+_MARK = re.compile(r"^(\s+)([+~\-−✓✗!?•·])(\s)")
+_RANK = re.compile(r"^(#\d+|\s*\[\s*\d+\])")
+
+
+def _status_colour(code: int) -> str:
+    return "green" if code < 300 else "cyan" if code < 400 else "yellow" if code < 500 else "red"
+
+
+def _paint_cell(name: str, cell: str, st) -> str:
+    raw = cell.strip()
+    if not raw or raw == "—":
+        return st(cell, "dim")
+    lead, trail = cell[:len(cell) - len(cell.lstrip())], cell[len(cell.rstrip()):]
+    name = name.rsplit(".", 1)[-1]                         # BQL columns: node.state, resp.code
+    if name in ("STATE", "STATES", "EDGE", "RESULT", "OUTCOME", "SEEN"):
+        colour = _STATE.get(raw)
+        return lead + (st(raw, colour) if colour else raw) + trail
+    if name in ("STATUS", "STATUSES", "HTTP", "CODE"):
+        return _STATUS_TOK.sub(lambda m: st(m.group(1), _status_colour(int(m.group(1)))), cell)
+    if name in ("EVIDENCE", "EV", "ID", "IN_CAPTURE", "SOURCE", "SOURCES", "FIRST", "LAST", "WHEN", "BUILT"):
+        return st(cell, "dim")
+    if name in ("METHOD",):
+        return lead + st(raw, "bold") + trail
+    if name in ("ADDED", "NEW"):
+        return lead + st(raw, "green") + trail
+    if name in ("GONE", "REMOVED"):
+        return lead + st(raw, "red") + trail
+    return cell
+
+
+def paint(text: str, stream=None) -> str:
+    """Colour a plain answer for a terminal; unchanged when colour is off (piped, NO_COLOR, TERM=dumb)."""
+    stream = stream or sys.stdout
+    if not color_on(stream):
+        return text
+    st = lambda t, *n: style(t, *n, stream=stream)
+    out: list[str] = []
+    cols: list[tuple[int, int, str]] | None = None       # (start, end, header) of the table being painted
+    indent = 0
+    all_lines = text.split("\n")
+    for i, line in enumerate(all_lines):
+        stripped = line.strip()
+        lead = len(line) - len(line.lstrip())
+        words = stripped.split()
+        if cols is not None and (not stripped or lead < indent or (words and words[0].endswith(":"))):
+            cols = None
+        if cols is not None:
+            cells = []
+            for j, (a, b, name) in enumerate(cols):
+                end = b if j < len(cols) - 1 else len(line)
+                cells.append(_paint_cell(name, line[a:end], st))
+            out.append(line[:cols[0][0]] + "".join(cells))
+            continue
+        if len(words) >= 2 and lead > 0 and all(_HEADER_WORD.match(w) for w in words) \
+                and not any(w in _STATE for w in words):
+            starts, pos = [], 0
+            for w in words:
+                at = line.index(w, pos)
+                starts.append((at, w))
+                pos = at + len(w)
+            cols = [(a, starts[k + 1][0] if k + 1 < len(starts) else 10 ** 6, w) for k, (a, w) in enumerate(starts)]
+            cols[0] = (lead, cols[0][1], cols[0][2])
+            indent = lead
+            out.append(st(line, "dim", "bold"))
+            continue
+        if stripped.startswith(_FOOT):
+            if stripped.startswith("limit:"):
+                before, rest = line.split("limit:", 1)
+                out.append(before + st("limit:", "yellow") + st(rest, "dim"))
+            else:
+                out.append(st(line, "dim"))
+            continue
+        nxt = all_lines[i + 1] if i + 1 < len(all_lines) else ""
+        m = _RANK.match(line)
+        if m:
+            out.append(st(m.group(1), "accent", "bold") + st(line[m.end():], "bold"))
+            continue
+        if lead == 0 and stripped and (i == 0 or _HEADING.match(stripped)
+                                       or (nxt.startswith(" ") and nxt.strip() and not stripped.startswith(_FOOT))):
+            out.append(st(line, "bold", "accent") if _HEADING.match(stripped) else st(line, "bold"))
+            continue
+        m = _MARK.match(line)
+        if m:
+            colour = {"+": "green", "~": "yellow", "-": "red", "−": "red", "✓": "green", "✗": "red",
+                      "!": "yellow", "?": "yellow"}.get(m.group(2), "dim")
+            line = m.group(1) + st(m.group(2), colour, "bold") + line[m.end(2):]
+        m = _LABEL.match(line)
+        if m:
+            line = m.group(1) + st(m.group(2) + ":", "dim") + line[m.end(2) + 1:]
+        line = _EV.sub(lambda mm: st(mm.group(0), "dim"), line)
+        out.append(line)
+    return "\n".join(out)
+
+
+@contextlib.contextmanager
+def painted():
+    """Collect what a command prints to stdout and paint it on the way out (plain when piped)."""
+    real = sys.stdout
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            yield
+    finally:
+        text = buf.getvalue()
+        if text:
+            real.write(paint(text.rstrip("\n"), real) + "\n")
+            real.flush()

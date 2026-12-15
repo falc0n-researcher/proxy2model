@@ -1282,6 +1282,32 @@ def dump_model(m: Model, indent: int | None = None, ensure_ascii: bool = True):
     yield "\n}" if indent else "}"
 
 
+def _without_common_crawl(arc: dict | None) -> dict | None:
+    """Models built by 2.3/2.4 may hold Common Crawl in their archive layer. It is no longer asked, so its
+    source entry and the templates only it held are dropped when the model is read (Wayback rows stay)."""
+    if not arc or "commoncrawl" not in (arc.get("sources") or {}) and not any(
+            "commoncrawl" in (t.get("sources") or []) for t in arc.get("templates") or []):
+        return arc
+    arc = dict(arc)
+    arc["sources"] = {k: v for k, v in (arc.get("sources") or {}).items() if k != "commoncrawl"}
+    kept = []
+    for t in arc.get("templates") or []:
+        src = [x for x in t.get("sources") or [] if x != "commoncrawl"]
+        if src:
+            kept.append({**t, "sources": src})
+    if len(kept) != len(arc.get("templates") or []):
+        arc["templates"] = kept
+        counts = dict(arc.get("counts") or {})
+        counts["templates"] = len(kept)
+        for st in ("ARCHIVED_ONLY", "ARCHIVED_NOT_FOUND", "ARCHIVED_AND_CAPTURED"):
+            if st in counts:
+                counts[st] = sum(1 for t in kept if t.get("state") == st)
+        arc["counts"] = counts
+    else:
+        arc["templates"] = kept
+    return arc
+
+
 def from_dict(data: dict) -> Model:
     """Rebuild a Model from model.json (for query / cross-role / animate)."""
     if not isinstance(data, dict) or "app" not in data or "nodes" not in data:
@@ -1312,5 +1338,5 @@ def from_dict(data: dict) -> Model:
     m.stats = data.get("stats", {})
     m.evidence_log = EvidenceLog.from_entries(data.get("evidence", []))
     m.stack = data.get("stack", [])
-    m.archive = data.get("archive") or None
+    m.archive = _without_common_crawl(data.get("archive") or None)
     return m

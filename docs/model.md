@@ -135,7 +135,7 @@ Every claim cites an evidence id (`ev_1`, `ev_2`, ... numbered from 1). The repo
 
 `proxy2model osint <host> --yes` contacts the target and public services (DNS, TLS, HTTP headers, certificate transparency, RDAP). `build --osint` runs a light version on the primary public host and carries on if it fails. A plain `build` never does. Results are saved to `graph.db` as `EXTERNAL` nodes, kept apart from captured traffic.
 
-`--archive` (on `build`, `crawl` and `osint`; `osint --archive-only` skips the live recon) asks the Wayback Machine and Common Crawl which URLs they hold for the host. Nothing is sent to the host. The URLs are redacted like captured traffic, templated like it, and kept in their own layer (`archive` in `model.json`, ids `arc_N`) with the states `ARCHIVED_ONLY`, `ARCHIVED_NOT_FOUND` and `ARCHIVED_AND_CAPTURED`. They never become endpoint nodes. See [archive.md](archive.md).
+`--archive` (on `build`, `crawl` and `osint`; `osint --archive-only` skips the live recon) asks the Wayback Machine which URLs it holds for the host. Nothing is sent to the host. The URLs are redacted like captured traffic, templated like it, and kept in their own layer (`archive` in `model.json`, ids `arc_N`) with the states `ARCHIVED_ONLY`, `ARCHIVED_NOT_FOUND` and `ARCHIVED_AND_CAPTURED`. They never become endpoint nodes. See [archive.md](archive.md).
 
 ---
 

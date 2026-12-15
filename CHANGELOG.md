@@ -2,18 +2,40 @@
 
 ## Unreleased
 
+Answers in the terminal are tables now, and Common Crawl is no longer asked.
+
+### Changed
+
+- **Tables and colour in every text answer.** `query`, `q`, `gaps`, `graph`, `builds`, `diff`, `changes`,
+  `cross-role` and `methodology` print lists as aligned tables under an UPPERCASE header row (METHOD, PATH,
+  STATE, STATUS, EVIDENCE, ...). On a terminal the state, the status class and the evidence ids are coloured,
+  headings stand out, and the `searched:` / `limit:` footer is set apart and dimmed. Piped, redirected or with
+  `NO_COLOR`, the same columns come out as plain text, and the MCP server returns that plain text.
+- **`cross-role`** states each section's question once, above a table of the endpoints it covers, instead of
+  repeating it under every row.
+- **One name for one thing.** What the capture could not answer is called "open questions" in the build
+  summary, `query unknowns` and `gaps`, as it already was in the report.
+- **Common Crawl is no longer asked.** `--archive` asks the Wayback Machine only. `--archive-cc-indexes` is still
+  accepted and ignored, with a warning. Common Crawl rows in an `archive.json` or a model from 2.3/2.4 are
+  dropped when it is read.
+
 ### Fixed
 
-- **A busy archive counted as a failure.** Common Crawl and the Wayback Machine often answer 504 or drop the
-  connection and then answer normally seconds later (Common Crawl gave a 504, then "No Captures found", for the
-  same query). A 429, 5xx, dropped connection or timeout is now tried up to 3 times with short waits; a real
-  answer, including "No Captures found", is final.
+- **The report's theme button showed only a circle.** The Reference sunburst's styles also matched the sun icon,
+  whose rays were drawn in the background colour.
+- **The report named one model twice** on the Reference view (a one-item breadcrumb above the same title), and
+  the Endpoints filter "To check" counted endpoints in a lead while the To check view counts leads; the filter
+  is now "In a lead".
+- **A busy archive counted as a failure.** The Wayback Machine often answers 504 or drops the connection and then
+  answers normally seconds later. A 429, 5xx, dropped connection or timeout is now tried up to 3 times with
+  short waits; a real answer, including "No Captures found", is final.
 - **Asking the archives again meant crawling again.** `osint HOST --archive-only -w NAME --yes` now rebuilds an
   existing model from its saved inputs, so the fresh answer reaches the report, `context.json` and `query`
   without a new crawl or export.
 - **`query NAME archived` with nothing archived** printed a table of zeros. It now says what each archive
   answered ("no public archive holds a URL for HOST", or which one could not be asked) and how to ask again.
 
+## 2.4.0
 
 A terminal that says what the crawl will do, shows it working, and ends with what the result means; and
 models named after the whole host, so two apps on one domain never share one. Every command, option and

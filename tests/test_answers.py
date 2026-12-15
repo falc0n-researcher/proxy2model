@@ -60,14 +60,15 @@ def test_two_questions_at_once_are_not_half_answered(lab):
 def test_a_refusal_points_at_the_facts_it_has(lab):
     out = query(lab, "is /api/orders/{id} vulnerable to IDOR")
     suggestion = re.search(r'query lab "(provenance [^"]+)"', out).group(1)
-    assert "ev_1 200" in query(lab, suggestion)
+    assert re.search(r"ev_1 +200", query(lab, suggestion))
 
 
 # ---- an answer about one endpoint ---------------------------------------------------------------
 
 def test_an_endpoint_is_answered_with_records_statuses_and_a_limit(lab):
     out = query(lab, "provenance /api/orders/{id}")
-    assert "requested   2 times: ev_1 200 (lab.har record 1), ev_2 403 (lab.har record 2)" in out
+    assert "requested   2 times" in out
+    assert re.search(r"ev_1 +200 +— +lab\.har #1", out) and re.search(r"ev_2 +403 +— +lab\.har #2", out)
     assert "the capture cannot say why its responses differ" in out
     assert "own" not in out.replace("known", "")
 
@@ -161,7 +162,7 @@ def test_the_commands_tell_the_outcomes_apart(tmp_path, capsys):
     code, r = run("q", "lab", "req.method:GET")
     assert "the query is valid" not in r.out
     code, r = run("gaps", "lab")
-    assert "Not a risk score" in r.out and "why:     4 for its kind" in r.out and "ev_3" in r.out
+    assert "not a risk score" in r.out and "why:     4 for its kind" in r.out and "ev_3" in r.out
 
 
 def test_the_report_asks_by_the_same_rules():

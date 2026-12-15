@@ -1,13 +1,9 @@
 """
 Historical URLs for a host from public web archives — opt-in, standard library only.
 
-Two public indexes are asked which URLs on a host they hold:
-
-  * the Wayback Machine CDX API (web.archive.org), one row per distinct URL
-    (`collapse=urlkey`), static assets filtered out server-side, paged with a
-    resume key up to a hard cap;
-  * the Common Crawl index API (index.commoncrawl.org), the latest index or two
-    only, static assets filtered out server-side, capped.
+The Wayback Machine CDX API (web.archive.org) is asked which URLs on a host it
+holds: one row per distinct URL (`collapse=urlkey`), static assets filtered out
+server-side, paged with a resume key up to a hard cap.
 
 Nothing is ever sent to the target itself: requesting an archived URL against
 the live app would be active probing, and this module never does it. The
@@ -40,13 +36,11 @@ from ..ingest.redact import redact_path
 
 USER_AGENT = f"proxy2model-archive/{__version__} (+https://falc0n-researcher.github.io/proxy2model)"
 WAYBACK_CDX = "https://web.archive.org/cdx/search/cdx"
-CC_COLLINFO = "https://index.commoncrawl.org/collinfo.json"
 
 FILE_NAME = "archive.json"
-SOURCES = ("wayback", "commoncrawl")
+SOURCES = ("wayback",)
 DEFAULT_CAP = 2000          # records kept per source, at most
 DEFAULT_TIMEOUT = 20.0      # seconds per request
-DEFAULT_CC_INDEXES = 2      # the newest Common Crawl indexes asked
 PAGE = 500                  # Wayback rows per page
 
 # Static assets are left out by the archive itself, so they are never downloaded at all.
@@ -54,10 +48,6 @@ _ASSET_EXT = r"png|jpe?g|gif|svg|ico|webp|avif|bmp|css|woff2?|ttf|otf|eot|js|mjs
 _WB_FILTERS = (
     r"!mimetype:(image|font|audio|video)/.*|text/css|(application|text)/(x-)?javascript",
     rf"!original:.*\.({_ASSET_EXT})(\?.*)?$",
-)
-_CC_FILTERS = (
-    rf"!~url:\.({_ASSET_EXT})(\?|$)",
-    r"!~mime:^(image|font|audio|video)/|^text/css|javascript",
 )
 
 
@@ -83,7 +73,7 @@ def _get(url: str, timeout: float) -> str:
 
 
 # The archives are free public services under heavy load: a 504 or a dropped connection is common and
-# usually gone seconds later (Common Crawl answered 504, then "No Captures found", for the same query).
+# usually gone seconds later.
 _RETRY_STATUS = frozenset({429, 500, 502, 503, 504})
 _WAITS = (2.0, 5.0)              # seconds before the 2nd and 3rd try
 _sleep = time.sleep             # tests replace it
@@ -202,74 +192,9 @@ def fetch_wayback(host: str, *, cap: int = DEFAULT_CAP, timeout: float = DEFAULT
     return out, info
 
 
-# --------------------------------------------------------- common crawl -----
-
-def cc_indexes(timeout: float, n: int, info: dict | None = None) -> list[dict]:
-    """The newest `n` Common Crawl indexes (collinfo.json lists them newest first)."""
-    data = json.loads(_fetch(CC_COLLINFO, timeout, info))
-    idx = [d for d in data if isinstance(d, dict) and d.get("id") and d.get("cdx-api")]
-    idx.sort(key=lambda d: d["id"], reverse=True)
-    return idx[:max(0, n)]
-
-
-def fetch_commoncrawl(host: str, *, cap: int = DEFAULT_CAP, timeout: float = DEFAULT_TIMEOUT,
-                      indexes: int = DEFAULT_CC_INDEXES, masked: Counter | None = None) -> tuple[list[dict], dict]:
-    """URLs under `host/` in the newest Common Crawl index(es), up to `cap` in all."""
-    masked = masked if masked is not None else Counter()
-    out: list[dict] = []
-    info: dict = {"fetched_at": _now(), "indexes": []}
-    errors = []
-    try:
-        for ix in cc_indexes(timeout, indexes, info):
-            if len(out) >= cap:
-                info["capped"] = cap
-                break
-            left = cap - len(out)
-            params = [("url", f"{host}/*"), ("output", "json"), ("fl", "url,timestamp,status,mime"),
-                      *(("filter", f) for f in _CC_FILTERS), ("limit", str(left))]
-            try:
-                body = _fetch(ix["cdx-api"] + "?" + urllib.parse.urlencode(params), timeout, info)
-            except urllib.error.HTTPError as e:
-                if e.code == 404:                             # "No Captures found": an answer, not a failure
-                    info["indexes"].append(ix["id"])
-                    continue
-                errors.append(f"{ix['id']}: {_err(e)}")
-                continue
-            except Exception as e:
-                errors.append(f"{ix['id']}: {_err(e)}")
-                continue
-            info["indexes"].append(ix["id"])
-            got = 0
-            for line in body.splitlines():
-                line = line.strip()
-                if not line.startswith("{"):
-                    continue
-                try:
-                    row = json.loads(line)
-                except ValueError:
-                    continue
-                if got >= left:
-                    info["capped"] = cap
-                    break
-                rec = clean_record("commoncrawl", row.get("url", ""), row.get("timestamp"),
-                                   row.get("status"), row.get("mime"), masked)
-                if rec:
-                    out.append(rec)
-                    got += 1
-            if got >= left:
-                info["capped"] = cap
-    except Exception as e:
-        errors.append(_err(e))
-    if errors:
-        info["error"] = "; ".join(errors)[:400]
-    info["records"] = len(out)
-    return out, info
-
-
 # ------------------------------------------------------------ orchestrate ---
 
-def collect(host: str, *, cap: int = DEFAULT_CAP, timeout: float = DEFAULT_TIMEOUT,
-            cc_indexes_n: int = DEFAULT_CC_INDEXES, sources=SOURCES) -> dict:
+def collect(host: str, *, cap: int = DEFAULT_CAP, timeout: float = DEFAULT_TIMEOUT, sources=SOURCES) -> dict:
     """Ask the archives about one host. The result is what `archive.json` holds: redacted records only."""
     if offline():
         raise Offline("PROXY2MODEL_OFFLINE=1: archive lookups make network requests")
@@ -280,15 +205,11 @@ def collect(host: str, *, cap: int = DEFAULT_CAP, timeout: float = DEFAULT_TIMEO
     if "wayback" in sources:
         rows, info["wayback"] = fetch_wayback(host, cap=cap, timeout=timeout, masked=masked)
         records += rows
-    if "commoncrawl" in sources:
-        rows, info["commoncrawl"] = fetch_commoncrawl(host, cap=cap, timeout=timeout,
-                                                      indexes=cc_indexes_n, masked=masked)
-        records += rows
     records.sort(key=lambda r: (r["url"], r["source"], r["ts"]))
     return {
         "tool": "proxy2model", "kind": "archive", "format": 1,
         "host": host, "collected_at": _now(),
-        "settings": {"cap": cap, "cc_indexes": cc_indexes_n, "sources": list(sources)},
+        "settings": {"cap": cap, "sources": list(sources)},
         "sources": info,
         "masked": dict(sorted(masked.items())),
         "records": records,
@@ -309,8 +230,10 @@ def load(path: str) -> dict | None:
         return None
     masked: Counter = Counter()
     clean = []
+    # an archive.json from 2.3/2.4 may hold Common Crawl rows: that source is no longer used, so they go
+    data["sources"] = {k: v for k, v in (data.get("sources") or {}).items() if k in SOURCES}
     for r in data["records"]:
-        if isinstance(r, dict) and isinstance(r.get("url"), str):
+        if isinstance(r, dict) and isinstance(r.get("url"), str) and r.get("source") in SOURCES + ("archive", None):
             rec = clean_record(str(r.get("source") or "archive"), r["url"], r.get("ts"),
                                r.get("status"), r.get("mime"), masked)
             if rec:
@@ -328,8 +251,6 @@ def summary_text(data: dict, top: int = 15) -> str:
         if s is None:
             continue
         bits = [f"{s.get('records', 0)} record(s)"]
-        if s.get("indexes"):
-            bits.append("indexes " + ", ".join(s["indexes"]))
         if s.get("capped"):
             bits.append(f"capped at {s['capped']}")
         if s.get("error"):

@@ -488,7 +488,7 @@ def test_role_builds_merge_and_cross_role_works(tmp_path, capsys):
     capsys.readouterr()
     assert main(["cross-role", "t", "--low", "user", "--high", "admin", "--out", out]) == 0
     printed = capsys.readouterr().out
-    assert "DELETE /api/users/{id}" in printed and "GET /api/admin/users" in printed
+    assert re.search(r"DELETE +/api/users/\{id\}", printed) and re.search(r"GET +/api/admin/users", printed)
 
 
 def test_rebuilding_a_role_replaces_it_and_plain_build_starts_over(tmp_path):

@@ -45,10 +45,13 @@ def cmd_q(args) -> int:
         except (bql.BQLError, sqlite3.Error) as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
-        print(bql.render_json(res) if args.format == "json" else bql.render_text(res))
-        if args.format != "json" and not res.rows and res.kind != "text":
-            for line in bql.explain_empty(conn, text):
-                print(line)
+        if args.format == "json":
+            print(bql.render_json(res))
+            return 0
+        text_out = bql.render_text(res)
+        if not res.rows and res.kind != "text":
+            text_out += "\n" + "\n".join(bql.explain_empty(conn, text))
+        print(ui.paint(text_out))
         return 0
 
     try:
@@ -76,7 +79,7 @@ def cmd_query(args) -> int:
     m = _reload(path)
     if m is None:
         return 2
-    print(run_query(m, args.question))
+    print(ui.paint(run_query(m, args.question)))
     return 0
 
 
@@ -103,36 +106,47 @@ def cmd_crossrole(args) -> int:
         print(json.dumps(result, indent=2))
         return 0
 
-    lo, hi, h = args.low, args.high, result["headline"]
-    print(f"{lo} vs {hi}: {h['low_reached_privileged']} privileged-looking answered 2xx · "
-          f"{h['object_reads']} object reads to test · {h['low_writes']} write requests answered 2xx · "
-          f"{h['high_only']} untested · {h['enforced']} enforced"
-          + (f" · {h['low_mixed_errors']} mixed errors" if h['low_mixed_errors'] else "") + "\n")
+    with ui.painted():
+        lo, hi, h = args.low, args.high, result["headline"]
+        print(f"cross-role · {lo} vs {hi}: {h['low_reached_privileged']} privileged-looking answered 2xx · "
+              f"{h['object_reads']} object reads to test · {h['low_writes']} write requests answered 2xx · "
+              f"{h['high_only']} untested · {h['enforced']} enforced"
+              + (f" · {h['low_mixed_errors']} mixed errors" if h['low_mixed_errors'] else "") + "\n")
 
-    def show(title, items, limit=None):
-        if not items:
-            return
-        print(f"{title} ({len(items)})  [{items[0]['family']}]")
-        for s in items[:limit]:
-            ev = ", ".join(f"ev_{e}" for e in s["evidence"])
-            st = " ".join(f"{r}={v}" for r, v in s["statuses"].items())
-            mixed = [r for r, o in s.get("outcome", {}).items() if o == "mixed responses"]
-            if mixed:
-                st += f"  (mixed responses for {', '.join(mixed)})"
-            print(f"  {s['endpoint']:<44} {ev}  {st}")
-            print(f"    unknown: {s['unknown']} · next: {s['next']}")
-        if limit and len(items) > limit:
-            print(f"  ... {len(items) - limit} more (--json for all)")
-        print()
+        def show(title, items, limit=None):
+            if not items:
+                return
+            from ..core.table import table
+            print(f"{title} · {len(items)}  [{items[0]['family']}]")
+            groups: dict = {}
+            for it in items[:limit]:
+                groups.setdefault((it["unknown"], it["next"]), []).append(it)
+            for k, ((unknown, nxt), rows) in enumerate(groups.items()):
+                if k:
+                    print()
+                print(f"  unknown: {unknown}")
+                print(f"  next: {nxt}")
+                for line in table(("method", "path", "status", "evidence"), (
+                        (*(it["endpoint"].split(" ", 1) if " " in it["endpoint"] else ("", it["endpoint"])),
+                         " · ".join(f"{r} {'/'.join(map(str, v)) if isinstance(v, list) else v}"
+                                    for r, v in it["statuses"].items())
+                         + ("  mixed for " + ", ".join(r for r, o in it.get("outcome", {}).items()
+                                                       if o == "mixed responses")
+                            if "mixed responses" in it.get("outcome", {}).values() else ""),
+                         ", ".join(f"ev_{e}" for e in it["evidence"][:3])) for it in rows), cap={1: 60}):
+                    print(line)
+            if limit and len(items) > limit:
+                print(f"  … {len(items) - limit} more (--all, or --json for everything)")
+            print()
 
-    show(f"'{lo}' got 2xx from privileged-looking endpoints", result["low_reached_privileged"])
-    show(f"'{lo}' read objects by id", result["object_reads"])
-    show(f"'{lo}' write requests answered 2xx (state change not shown)", result["low_writes"])
-    show(f"'{hi}' reached, '{lo}' never tried", result["high_only"], limit=None if args.all else 10)
-    show(f"only 401/403 for '{lo}', 2xx for '{hi}'", result["enforced"])
-    show(f"401/403 and other errors for '{lo}', 2xx for '{hi}'", result["low_mixed_errors"])
-    show("both roles got 2xx", result["shared_same_success"], limit=None if args.all else 10)
-    print("Each is a hypothesis to verify in an authorised session, not a finding.")
+        show(f"'{lo}' got 2xx from privileged-looking endpoints", result["low_reached_privileged"])
+        show(f"'{lo}' read objects by id", result["object_reads"])
+        show(f"'{lo}' write requests answered 2xx (state change not shown)", result["low_writes"])
+        show(f"'{hi}' reached, '{lo}' never tried", result["high_only"], limit=None if args.all else 10)
+        show(f"only 401/403 for '{lo}', 2xx for '{hi}'", result["enforced"])
+        show(f"401/403 and other errors for '{lo}', 2xx for '{hi}'", result["low_mixed_errors"])
+        show("both roles got 2xx", result["shared_same_success"], limit=None if args.all else 10)
+        print("note: each is a hypothesis to verify in an authorised session, not a finding.")
     return 0
 
 
@@ -152,7 +166,7 @@ def cmd_osint(args) -> int:
     want_archive = archive_only or getattr(args, "archive", False)
     # Active recon reaches out to the target and to public services. Gate it.
     if not (args.yes or os.environ.get("PROXY2MODEL_OSINT_CONSENT") == "1"):
-        what = ("public web archives (Wayback Machine, Common Crawl) about this host; nothing is sent to it"
+        what = ("the Wayback Machine about this host; nothing is sent to it"
                 if archive_only else
                 "live requests to the target and to public services (DNS, TLS, HTTP"
                 + (", TCP ports" if args.ports else "") + ", CT logs, RDAP"
@@ -173,8 +187,7 @@ def cmd_osint(args) -> int:
     archive_data = None
     if want_archive:
         from ..recon import archive as arc
-        archive_data = arc.collect(host, cap=args.archive_cap, timeout=args.archive_timeout,
-                                   cc_indexes_n=args.archive_cc_indexes)
+        archive_data = arc.collect(host, cap=args.archive_cap, timeout=args.archive_timeout)
     result = None
     if not archive_only:
         result = osint_mod.run(host, timeout=args.timeout, want_ports=args.ports,
@@ -207,10 +220,10 @@ def cmd_osint(args) -> int:
         print(json.dumps(doc, indent=2))
     else:
         if result:
-            print(osint_mod.render_text(result))
+            print(ui.paint(osint_mod.render_text(result)))
         if archive_data is not None:
             from ..recon import archive as arc
-            print(("\n" if result else "") + arc.summary_text(archive_data))
+            print(("\n" if result else "") + ui.paint(arc.summary_text(archive_data)))
     if wrote:
         print("\n" + "\n".join(f"wrote {w}" for w in wrote), file=sys.stderr)
         if args.webapp:
@@ -259,24 +272,25 @@ def _refold(args) -> bool:
 
 def _render_reason(rg, m) -> str:
     """A compact text overview of the graph's reasoning views."""
-    L = [f"{m.name} — graph reasoning  ({len(m.nodes)} nodes, {len(m.edges)} edges)", ""]
+    from ..core.table import table
+    L = [f"{m.name} · graph reasoning · {len(m.nodes)} nodes, {len(m.edges)} edges", ""]
     comms = rg.communities()
-    L.append(f"Communities ({len(comms)}) — functional areas")
-    for c in comms[:8]:
-        kinds = ", ".join(f"{v} {k}" for k, v in c["kinds"].items())
-        L.append(f"  {c['id']}  '{c['name']}'  {c['size']} nodes  ({kinds})")
+    L.append(f"COMMUNITIES — {len(comms)} functional areas")
+    L += table(("id", "area", "nodes", "made_of"),
+               ((c["id"], c["name"], c["size"], ", ".join(f"{v} {k}" for k, v in c["kinds"].items()))
+                for c in comms[:8]), right=(2,))
+    if len(comms) > 8:
+        L.append(f"  … {len(comms) - 8} more (--format reason)")
     L.append("")
-    L.append("Hubs — the load-bearing nodes")
-    for h in rg.hubs(8):
-        L.append(f"  {h['degree']:>3}  {h['type']:<12} {h['label']}")
+    L.append("HUBS — the load-bearing nodes")
+    L += table(("links", "type", "node"), ((h["degree"], h["type"], h["label"]) for h in rg.hubs(8)), right=(0,))
     L.append("")
     zones = rg.trust_zones()
-    L.append("Trust zones — how identity reaches the surface")
-    for z, rows in zones.items():
-        L.append(f"  {z:<18} {len(rows)} endpoint(s)")
+    L.append("TRUST ZONES — how identity reaches the surface")
+    L += table(("zone", "endpoints"), ((z, len(rows)) for z, rows in zones.items()), right=(1,))
     L.append("")
     coup = rg.coupling()
-    L.append(f"Coupling — {len(coup['cross_community'])} cross-area edge(s), "
+    L.append(f"COUPLING — {len(coup['cross_community'])} cross-area edge(s), "
              f"{len(coup['to_third_party'])} to third parties")
     L.append("")
     L.append("Source: model graph · Model call: none")
@@ -342,13 +356,13 @@ def cmd_graph(args) -> int:
             return 2
         print(f"wrote {args.out_file}", file=sys.stderr)
     else:
-        print(out)
+        print(ui.paint(out) if fmt == "overview" else out)
     return 0
 
 
 def _render_plan(plan: dict) -> str:
     p = plan["posture"]
-    L = [f"{plan['app']} — investigation scaffold  (scope: {', '.join(plan['scope']) or '?'})", ""]
+    L = [f"{plan['app']} · investigation scaffold · scope {', '.join(plan['scope']) or '?'}", ""]
     L.append(f"{p['endpoints']} endpoints · {p['feature_areas']} feature areas · "
              f"roles: {', '.join(p['roles']) or 'none'}")
     L.append(f"{p['static_only']} code-only · {p['privileged']} privileged · "
@@ -369,7 +383,7 @@ def _render_plan(plan: dict) -> str:
             L.append(f"       reached {'; '.join(ln['reach'])}")
         for s in ln["signals"][:5]:
             ev = ", ".join(f"ev_{i}" for i in s["evidence"])
-            L.append(f"       - {s['endpoint']}: {s['observation']}  [{ev}]")
+            L.append(f"       • {s['endpoint']}: {s['observation']}  [{ev}]")
             L.append(f"         → {s['question']}")
             L.append(f"         next: {s['next']}")
         for q in ln["open_questions"][:4]:
@@ -413,7 +427,7 @@ def cmd_methodology(args) -> int:
             return 2
         print(f"wrote {args.out_file}", file=sys.stderr)
     else:
-        print(out)
+        print(ui.paint(out) if not (args.json or args.prompt) else out)
     return 0
 
 
@@ -482,21 +496,23 @@ def cmd_gaps(args) -> int:
     if args.json:
         print(json.dumps(g, indent=2))
         return 0
-    print(f"{g['app']} — gaps, ranked by how much resolving each improves the picture")
-    print("[n] orders the list: a fixed number for the kind of gap, 1 more on a privileged-looking path. Not a risk score.")
-    print()
-    if not g["gaps"]:
-        print("no gap was found in this capture")
-    for i, gap in enumerate(g["gaps"], 1):
-        print(f"#{i}  [{gap['leverage']:>2}]  {gap['entity']}")
-        print(f"      known:   {'; '.join(gap['we_know'])}"
-              + (f"  ({', '.join(f'ev_{i}' for i in gap['evidence'])})" if gap["evidence"] else ""))
-        print(f"      unknown: {gap['unknown']}")
-        print(f"      why:     {' · '.join(gap['why'])}")
-        print(f"      next:    {gap['next']}")
-    print()
-    print("absence = a gap in observation, never a statement about the target")
-    print(SOURCE)
+    with ui.painted():
+        print(f"{g['app']} · {len(g['gaps'])} open question{'' if len(g['gaps']) == 1 else 's'}, ranked by how much answering each improves the picture")
+        print("note: [n] orders the list, a fixed number for the kind of gap and 1 more on a privileged-looking "
+              "path. It is not a risk score.")
+        print()
+        if not g["gaps"]:
+            print("no gap was found in this capture")
+        for i, gap in enumerate(g["gaps"], 1):
+            print(f"#{i}  [{gap['leverage']:>2}]  {gap['entity']}")
+            print(f"      known:   {'; '.join(gap['we_know'])}"
+                  + (f"  ({', '.join(f'ev_{i}' for i in gap['evidence'])})" if gap["evidence"] else ""))
+            print(f"      unknown: {gap['unknown']}")
+            print(f"      why:     {' · '.join(gap['why'])}")
+            print(f"      next:    {gap['next']}")
+        print()
+        print("absence = a gap in observation, never a statement about the target")
+        print(SOURCE)
     return 0
 
 
@@ -541,29 +557,30 @@ def cmd_changes(args) -> int:
     if args.json:
         print(json.dumps(d, indent=2))
         return 0
-    print(f"{d['app']} — what changed  (+{d['totals']['appeared']} appeared, "
-          f"~{d['totals']['changed']} changed, -{d['totals']['gone']} gone)")
-    print()
-    if not d["areas"]:
-        print("No drift between these two models.")
-        return 0
-    for a in d["areas"]:
-        print(f"● {a['area']}")
-        for x in a["appeared"]:
-            ev = ", ".join(f"ev_{i}" for i in x.get("evidence", []))
-            print(f"   + {x['kind']:<11} {x['label']}")
-            print(f"       {x['why']}" + (f"  [{ev}]" if ev else ""))
-        for x in a["changed"]:
-            ev = ", ".join(f"ev_{i}" for i in x.get("evidence", []))
-            print(f"   ~ {x['kind']:<11} {x['label']}")
-            print(f"       {x['why']}" + (f"  [{ev}]" if ev else ""))
-        for x in a["gone"]:
-            ev = ", ".join(f"ev_{i}" for i in x.get("evidence", []))
-            print(f"   - {x['kind']:<11} {x['label']}")
-            print(f"       {x['why']}" + (f"  [older build {ev}]" if ev else ""))
+    with ui.painted():
+        print(f"{d['app']} — what changed  (+{d['totals']['appeared']} appeared, "
+              f"~{d['totals']['changed']} changed, -{d['totals']['gone']} gone)")
         print()
-    print(d["note"])
-    print(SOURCE)
+        if not d["areas"]:
+            print("No drift between these two models.")
+            return 0
+        for a in d["areas"]:
+            print(f"● {a['area']}")
+            for x in a["appeared"]:
+                ev = ", ".join(f"ev_{i}" for i in x.get("evidence", []))
+                print(f"   + {x['kind']:<11} {x['label']}")
+                print(f"       {x['why']}" + (f"  [{ev}]" if ev else ""))
+            for x in a["changed"]:
+                ev = ", ".join(f"ev_{i}" for i in x.get("evidence", []))
+                print(f"   ~ {x['kind']:<11} {x['label']}")
+                print(f"       {x['why']}" + (f"  [{ev}]" if ev else ""))
+            for x in a["gone"]:
+                ev = ", ".join(f"ev_{i}" for i in x.get("evidence", []))
+                print(f"   - {x['kind']:<11} {x['label']}")
+                print(f"       {x['why']}" + (f"  [older build {ev}]" if ev else ""))
+            print()
+        print(d["note"])
+        print(SOURCE)
     return 0
 
 

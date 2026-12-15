@@ -275,7 +275,7 @@ def _summary(args, outdir: str, m, stats: dict, merged: list[str]) -> str:
         found.append(f"{ui.num(named)} only named in code, not reached")
     lines.append(ui.row("found", "  ·  ".join([ui.stat(c["endpoints"], "API"), ui.stat(c["routes"], "route"),
                                                 ui.stat(c["hosts"], "host"), ui.stat(c["parameters"], "param"),
-                                                ui.stat(c["unknowns"], "unknown")])
+                                                ui.stat(c["unknowns"], "open question")])
                         + "\n" + " · ".join(found)
                         + (f"\n{len(unclear)} path(s) in code fit more than one API (see gaps)" if unclear else "")))
     if m.archive:
@@ -424,16 +424,15 @@ def _collect_archive(args, m, outdir: str) -> dict | None:
                                        f"{str(saved.get('collected_at', ''))[:10]} "
                                        + ui.style("(--archive-refresh asks again)", "dim")])
         return saved
-    live = ui.Live(lambda t: f"archive   which URLs the Wayback Machine and Common Crawl hold for {host}")
+    live = ui.Live(lambda t: f"archive   which URLs the Wayback Machine holds for {host}")
     try:
         with live:
-            data = arc.collect(host, cap=args.archive_cap, timeout=args.archive_timeout,
-                               cc_indexes_n=args.archive_cc_indexes)
+            data = arc.collect(host, cap=args.archive_cap, timeout=args.archive_timeout)
     except Exception as e:                                   # fail soft: history is optional
         _stage("warn", "archive", live.elapsed(), [f"failed ({e})"
                                                    + ("; keeping the saved archive.json" if saved else "")])
         return saved
-    names = {"wayback": "Wayback", "commoncrawl": "Common Crawl"}
+    names = {"wayback": "Wayback"}
     parts = []
     for name, src in data["sources"].items():
         label = names.get(name, name)

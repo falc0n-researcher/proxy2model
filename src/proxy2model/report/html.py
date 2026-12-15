@@ -419,7 +419,7 @@ background:var(--panel2);color:var(--text);font:13px var(--sans)}
 .menu button b{font:600 13px var(--sans)}
 .menu button span{color:var(--muted);font-size:11.5px}
 .menu button .tk{color:var(--faint);font:600 10px var(--mono)}
-.htheme .sun{display:none}html[data-theme="dark"] .htheme .sun{display:block}html[data-theme="dark"] .htheme .moon{display:none}
+.htheme .ico-sun{display:none}html[data-theme="dark"] .htheme .ico-sun{display:block}html[data-theme="dark"] .htheme .ico-moon{display:none}
 
 /* shell */
 .shell{display:grid;grid-template-columns:212px minmax(0,1fr);height:calc(100% - 58px)}
@@ -604,7 +604,7 @@ __TYPECSS__
     <button class="btnai split" id="copymenu" aria-label="Copy scope" aria-haspopup="true">▾</button>
     <div class="menu" id="copyopts" role="menu" hidden></div>
   </div>
-  <button class="hbtn htheme" id="theme" title="Toggle theme" aria-label="Toggle theme"><svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+  <button class="hbtn htheme" id="theme" title="Toggle theme" aria-label="Toggle theme"><svg class="ico-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg class="ico-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
   <button class="hbtn" id="print" title="Print / PDF" aria-label="Print"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2h-2M6 14h12v7H6z"/></svg></button>
   <button class="hbtn" id="export" title="Export model.json" aria-label="Export JSON"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg></button>
 </header>
@@ -880,12 +880,12 @@ __QRYJS__
 const ARC_STATE={ARCHIVED_ONLY:["Archived only","var(--signal)"],
   ARCHIVED_NOT_FOUND:["Archive saw 404/410","var(--muted)"],
   ARCHIVED_AND_CAPTURED:["Also in this capture","var(--ok)"]};
-const ARC_SRC={wayback:"Wayback Machine",commoncrawl:"Common Crawl"};
+const ARC_SRC={wayback:"Wayback Machine"};
 const HIST={state:"all",q:""};
 function arcLabel(t){const A=D.archive||{};return t.host===A.host||!t.host?t.path:t.host+t.path;}
 function ans_archived(){
   const A=D.archive;
-  if(!A)return {title:"Archived paths",html:`<div class="answer"><p class="note">No archive lookup is stored for this model. Rebuild with <span class="mono">--archive</span>: it asks the Wayback Machine and Common Crawl which URLs they hold for the host. Nothing is sent to the host itself.</p></div>`};
+  if(!A)return {title:"Archived paths",html:`<div class="answer"><p class="note">No archive lookup is stored for this model. Rebuild with <span class="mono">--archive</span>: it asks the Wayback Machine which URLs it holds for the host. Nothing is sent to the host itself.</p></div>`};
   const r=(A.templates||[]).filter(t=>t.state!=="ARCHIVED_AND_CAPTURED");
   return alist("Archived, not in this capture",`Public web archives hold these paths; your capture has no request for them. <b>Archived, not observed</b>: a record shows a URL existed when it was archived, not that the app serves it now.`,
     r.map(t=>`<div class="arow" data-goto="history"><span class="tag-ext">ARCHIVED</span><span class="p mono">${esc(arcLabel(t))}</span><span class="ev">${esc(t.id)} · ${esc(t.first_seen||"?")} … ${esc(t.last_seen||"?")}</span></div>`));

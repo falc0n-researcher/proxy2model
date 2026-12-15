@@ -202,7 +202,7 @@ def test_query_code_vs_runtime(model):
 
 def test_query_unknowns(model):
     out = query(model, "what is not known")
-    assert "named unknowns" in out
+    assert "open questions" in out
     assert "Model call: none" in out
 
 

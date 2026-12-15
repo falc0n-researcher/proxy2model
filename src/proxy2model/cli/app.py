@@ -57,15 +57,15 @@ class _Stopped(KeyboardInterrupt):
 def _archive_flags(p, full: bool = True) -> None:
     """--archive and its limits: public web archives, opt-in, never the target itself."""
     p.add_argument("--archive", action="store_true",
-                   help="also ask public web archives (Wayback Machine, Common Crawl) which URLs they hold for "
-                        "the host, kept as a separate, archived surface (off by default; nothing is sent to "
-                        "the host; PROXY2MODEL_OFFLINE=1 forces it off)")
+                   help="also ask the Wayback Machine which URLs it holds for the host, kept as a separate, "
+                        "archived surface (off by default; nothing is sent to the host; PROXY2MODEL_OFFLINE=1 "
+                        "forces it off)")
     p.add_argument("--archive-cap", type=_positive, default=2000, metavar="N",
-                   help="most archive records kept per source (default: 2000)")
+                   help="most archive records kept (default: 2000)")
     p.add_argument("--archive-timeout", type=float, default=20.0, metavar="SEC",
                    help="per-request timeout for archive lookups (default: 20)")
-    p.add_argument("--archive-cc-indexes", type=int, default=2, metavar="N",
-                   help="newest Common Crawl indexes to ask; 0 skips Common Crawl (default: 2)")
+    # Common Crawl was dropped in 2.5: the option is still accepted, so a script that passes it keeps working
+    p.add_argument("--archive-cc-indexes", type=int, default=None, help=argparse.SUPPRESS)
     if full:
         p.add_argument("--archive-refresh", action="store_true",
                        help="ask the archives again instead of reusing the saved archive.json")
@@ -496,4 +496,6 @@ def _main(argv=None) -> int:
         print(overview())
         return 1
     ui.set_level(getattr(args, "quiet", False), getattr(args, "verbose", False))
+    if getattr(args, "archive_cc_indexes", None) is not None:
+        ui.say("warn", "--archive-cc-indexes is ignored: Common Crawl is no longer asked (the Wayback Machine is)")
     return args.func(args)

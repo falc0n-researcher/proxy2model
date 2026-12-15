@@ -11,6 +11,7 @@ from ..core import diff as diffmod
 from ..db import store
 from ..atomic import atomic_write, keep_aside
 from ..core.model import from_dict
+from . import ui
 
 
 def _main(argv):
@@ -193,12 +194,14 @@ def cmd_builds(args) -> int:
     except (ValueError, sqlite3.Error) as e:
         print(f"could not read {dbp}: {e}", file=sys.stderr)
         return 2
-    print(f"{args.webapp}: {len(rows)} build(s) kept in graph.db")
-    print(f"  {'id':>3}  {'built (UTC)':<20} {'nodes':>6} {'edges':>6} {'requests':>8}  label")
-    for r in rows:
-        print(f"  {r['id']:>3}  {r['built_at']:<20} {r['nodes']:>6} {r['edges']:>6} {r['exchanges']:>8}  {r['label']}")
+    from ..core.table import table
+    lines = [f"{args.webapp} · {len(rows)} build{'' if len(rows) == 1 else 's'} kept in graph.db"]
+    lines += table(("id", "built", "nodes", "edges", "requests", "label"),
+                   ((r["id"], (r["built_at"] or "").replace("T", " ").replace("Z", " UTC"), r["nodes"], r["edges"],
+                     r["exchanges"], r["label"] or "—") for r in rows), right=(0, 2, 3, 4))
     if len(rows) > 1:
-        print(f"\ncompare two:  proxy2model diff {args.webapp} {rows[-2]['id']} {rows[-1]['id']}{_out_flag(args)}")
+        lines += ["", f"compare two: proxy2model diff {args.webapp} {rows[-2]['id']} {rows[-1]['id']}{_out_flag(args)}"]
+    print(ui.paint("\n".join(lines)))
     return 0
 
 
@@ -236,5 +239,5 @@ def cmd_diff(args) -> int:
     if args.json:
         print(json.dumps(d, indent=2))
     else:
-        print(diffmod.format_text(d))
+        print(ui.paint(diffmod.format_text(d)))
     return 0

@@ -118,15 +118,61 @@ def test_osint_and_archive_stages_print_after_a_live_lookup(tmp_path, monkeypatc
     monkeypatch.setattr(osint, "run", lambda host, **kw: SimpleNamespace(to_dict=lambda: sample))
     monkeypatch.setattr(arc, "offline", lambda: False)
     monkeypatch.setattr(arc, "collect", lambda host, **kw: {
-        "host": host, "records": [], "sources": {"wayback": {"records": 12, "capped": 12},
-                                                 "commoncrawl": {"error": "HTTP 504"}}})
+        "host": host, "records": [], "sources": {"wayback": {"records": 12, "capped": 12}}})
     monkeypatch.delenv("PROXY2MODEL_OFFLINE", raising=False)
     monkeypatch.setattr(b, "_primary_host", lambda m: "shop.example.org")
     monkeypatch.setattr(b, "_probe_host", lambda h: h)
     args = SimpleNamespace(osint=True, osint_timeout=1, archive=True, archive_refresh=False, archive_cap=10,
-                           archive_timeout=1, archive_cc_indexes=1)
+                           archive_timeout=1)
     assert b._collect_osint(args, None, str(tmp_path / "osint.json")) == sample
     b._collect_archive(args, None, str(tmp_path))
     err = capsys.readouterr().err
     assert "osint" in err and "TLSv1.3" in err and "7 subdomains" in err and "nginx" in err
-    assert "Wayback 12 URLs (capped)" in err and "Common Crawl: no answer (HTTP 504)" in err
+    assert "Wayback 12 URLs (capped)" in err and "Common Crawl" not in err
+
+
+# ---------------------------------------------------------------- tables and painting ---------------------
+
+def test_tables_align_under_an_uppercase_header_without_trailing_spaces():
+    from proxy2model.core.table import table
+    lines = table(("method", "path", "status"), [("GET", "/a", 200), ("DELETE", "/longer/path", None)], right=(2,))
+    assert lines[0] == "  METHOD  PATH          STATUS"
+    assert lines[1] == "  GET     /a               200"
+    assert lines[2] == "  DELETE  /longer/path       —"
+    assert all(ln == ln.rstrip() for ln in lines)
+
+
+def test_paint_only_adds_colour(monkeypatch):
+    import re
+    from proxy2model.cli import ui
+    plain = ("5 endpoints only ever returned errors\n"
+             "  METHOD  PATH              STATE         STATUS   EVIDENCE\n"
+             "  GET     /api/a            RUNTIME_ONLY  403      ev_4\n"
+             "  POST    /api/b            BOTH          200 500  ev_7\n"
+             "\n"
+             "searched: 3 requests from a.har · scope x\n"
+             "limit: something it cannot see\n"
+             "Source: Knowledge Graph · Model call: none")
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert ui.paint(plain) == plain                        # off: untouched
+    monkeypatch.delenv("NO_COLOR")
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    out = ui.paint(plain)
+    assert re.sub(r"\x1b\[[0-9;]*m", "", out) == plain       # on: the same text, only coloured
+    assert "\x1b[36mRUNTIME_ONLY" in out and "\x1b[32mBOTH" in out      # states by column
+    assert "\x1b[33m403" in out and "\x1b[31m500" in out and "\x1b[32m200" in out   # status classes
+    assert "\x1b[2mSource:" in out                          # the footer is dimmed
+
+
+def test_a_piped_answer_has_no_escape_codes(tmp_path, capsys, monkeypatch):
+    monkeypatch.delenv("FORCE_COLOR", raising=False)
+    from proxy2model.cli import main
+    out = str(tmp_path / "o")
+    assert main(["samples/juiceshop-admin.xml", "-w", "js", "--out", out]) == 0
+    capsys.readouterr()
+    for q in ("list-apis", "errors", "auth-surface", "secrets", "reconcile"):
+        assert main(["query", "js", q, "--out", out]) == 0
+        text = capsys.readouterr().out
+        assert "\x1b[" not in text and "  METHOD  " in text or "  KIND  " in text or "  STATE  " in text
+    assert main(["gaps", "js", "--out", out]) == 0
+    assert "\x1b[" not in capsys.readouterr().out

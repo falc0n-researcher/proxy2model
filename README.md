@@ -157,8 +157,8 @@ proxy2model-out/shop/
 | Offer hypotheses and the evidence to test them | Call anything a vulnerability |
 
 A plain build is offline. `crawl`, `browse --active` and `osint` send requests of their own: use
-them only on systems you are authorized to test. `--archive` asks public web archives (Wayback
-Machine, Common Crawl) about a host and never the host itself; what they hold is labelled archived,
+them only on systems you are authorized to test. `--archive` asks the Wayback Machine about a
+host and never the host itself; what they hold is labelled archived,
 never observed. CI plants fake secrets in the samples and fails if
 one reaches any output. Masked is not anonymous: hostnames, paths and names stay. Read
 [what to check before sharing](https://github.com/falc0n-researcher/proxy2model/blob/main/docs/model.md#-12-what-stays-on-disk-and-what-to-check-before-sharing)

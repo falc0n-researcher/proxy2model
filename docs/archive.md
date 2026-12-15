@@ -1,11 +1,11 @@
 # Historical surface: what public archives hold
 
-A capture shows what you walked. Public web archives show what the app *used to* expose: old API versions, retired pages, export endpoints, reset links. `--archive` asks two of them which URLs they hold for a host and sets the answer beside the model as a **separate source of evidence: archived, never observed**.
+A capture shows what you walked. Public web archives show what the app *used to* expose: old API versions, retired pages, export endpoints, reset links. `--archive` asks the Wayback Machine which URLs it holds for a host and sets the answer beside the model as a **separate source of evidence: archived, never observed**.
 
 ```bash
 proxy2model build history.xml -w shop --archive          # during a build (primary host)
 proxy2model crawl https://shop.example.com/ -w shop --yes --archive
-proxy2model osint shop.example.com --archive-only -w shop --yes   # archives only, then build again
+proxy2model osint shop.example.com --archive-only -w shop --yes   # ask again; refreshes a built model
 proxy2model query shop "what was archived but not seen now"
 ```
 
@@ -16,11 +16,10 @@ proxy2model query shop "what was archived but not seen now"
 | Source | Query | Kept |
 | --- | --- | --- |
 | Wayback Machine CDX API (`web.archive.org`) | `url=HOST/*`, `collapse=urlkey` (one row per distinct URL), `fl=original,timestamp,statuscode,mimetype`, images/fonts/CSS/JS filtered out by the archive, paged with a resume key | up to `--archive-cap` records (default 2,000) |
-| Common Crawl index API (`index.commoncrawl.org`) | the newest `--archive-cc-indexes` indexes (default 2; 0 skips it), same filters | up to `--archive-cap` records |
 
 - **Nothing is sent to the host.** Requesting an archived URL against the live app would be active probing, so it is never done. Check one yourself, in an authorized session, if it matters.
 - **Opt-in.** A plain `build` never asks. `PROXY2MODEL_OFFLINE=1` means no network at all: `--archive` is skipped and `osint` refuses to run.
-- **Bounded.** Each request has a timeout (`--archive-timeout`, default 20 s), paging stops at the cap or after a time budget, and a failed source is recorded and reported, never fatal.
+- **Bounded.** Each request has a timeout (`--archive-timeout`, default 20 s), paging stops at the cap or after a time budget, and a busy archive (429, 5xx, a dropped connection, a timeout) is asked up to 3 times, and a failure is recorded and reported, never fatal. Common Crawl was asked too before 2.5; its rows in an older `archive.json` are dropped when it is read.
 - **Cached.** The answers are saved, already redacted, in `OUT/WEBAPP/archive.json`. Later builds reuse it without asking again, with or without `--archive`. `--archive-refresh` asks again; a different primary host asks again too.
 
 ---

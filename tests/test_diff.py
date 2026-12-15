@@ -123,7 +123,7 @@ def test_cli_diff_and_builds_and_bql_history(run, capsys):
     run(v2())
     out = os.path.dirname(os.path.dirname(db))
     assert main(["builds", "shop", "--out", out]) == 0
-    assert "2 build(s)" in capsys.readouterr().out
+    assert "2 builds kept" in capsys.readouterr().out
     assert main(["diff", "shop", "--out", out]) == 0
     text = capsys.readouterr().out
     assert "NEW WORKFLOWS" in text and "statuses 200 → 403" in text

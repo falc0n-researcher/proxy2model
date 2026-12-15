@@ -326,7 +326,7 @@ function epTableHtml(){
 }
 function vEndpoints(){
   const n=k=>EP.filter(e=>seenOf(e)===k).length,leads=EP.filter(e=>LEAD_OF.has(e.id)).length,adm=EP.filter(e=>e.privileged).length;
-  const chips=[["all","All",EP.length],["traffic","Traffic only",n("traffic")],["both","Code + traffic",n("both")],["code","Code only",n("code")],["lead","To check",leads],["admin","Admin-looking",adm]]
+  const chips=[["all","All",EP.length],["traffic","Traffic only",n("traffic")],["both","Code + traffic",n("both")],["code","Code only",n("code")],["lead","In a lead",leads],["admin","Admin-looking",adm]]
     .filter(c=>c[2]||c[0]==="all").map(([k,l,c])=>`<button class="fchip${EPV.seen===k?" on":""}" data-epseen="${k}">${l}<span class="n">${c}</span></button>`).join("");
   return splitShell(`<h1 class="vt">Endpoints</h1><p class="vsub">The API this capture shows. <b>Traffic</b> means a request was captured; <b>code only</b> means a script names it but nothing called it. Pick a row to see its request below; <b>Details</b> shows parameters, roles and where it is named.</p>
    <div class="dhead"><div class="fchips" style="margin:0">${chips}</div><input id="epq" placeholder="filter endpoints" title="Matches path, host, parameter names and roles" value="${esc(EPV.q)}"></div>
@@ -458,7 +458,7 @@ function refPanel(focus){
   const info=REF_INFO[focus.kind]||[focus.name,""];
   const crumbs=refCrumbs(focus);
   const kids=focus.children||[];
-  $("#reft").innerHTML=`<div class="crumbs2">${crumbs.map((c,i)=>i<crumbs.length-1?`<button data-rc="${esc(c.id)}">${esc(c.name)}</button><span>/</span>`:`<span class="cur">${esc(c.name)}</span>`).join("")}</div>
+  $("#reft").innerHTML=`${crumbs.length<2?"":`<div class="crumbs2">${crumbs.map((c,i)=>i<crumbs.length-1?`<button data-rc="${esc(c.id)}">${esc(c.name)}</button><span>/</span>`:`<span class="cur">${esc(c.name)}</span>`).join("")}</div>`}
     <h2>${esc(focus.kind==="root"?D.app:info[0]&&focus.kind!=="area"?info[0]:focus.name)}</h2><p>${esc(focus.kind==="area"?`Endpoints under /${focus.name}.`:info[1])}</p>
     ${kids.length?`<div class="refkids">${kids.slice(0,16).map(k=>`<button class="refkid" style="--c:${REF_COL[k.top]||"var(--l1)"}" data-rk="${esc(k.id)}"><i></i>${esc((k.name||"").slice(0,26))}<span class="n">${k.children?k.value:""}</span></button>`).join("")}${kids.length>16?`<span class="refkid" style="border-style:dashed">+${kids.length-16} more</span>`:""}</div>`:""}`;
   $$("[data-rc],[data-rk]",$("#reft")).forEach(b=>b.onclick=()=>{const n=REF_IDX.get(b.dataset.rc||b.dataset.rk);if(!n)return;REF.pickId=null;REF.rowId=null;

@@ -28,8 +28,8 @@ STATE_TEXT = {
     "ARCHIVED_NOT_FOUND": "archived; every archive record held for it answered 404/410; not in this capture",
     "ARCHIVED_AND_CAPTURED": "archived, and the same template is in this capture",
 }
-SOURCE_NAME = {"wayback": "Wayback Machine", "commoncrawl": "Common Crawl"}
-PROVENANCE = ("public web archives (Wayback Machine CDX, Common Crawl index); archived, not observed: "
+SOURCE_NAME = {"wayback": "Wayback Machine"}
+PROVENANCE = ("public web archive (Wayback Machine CDX); archived, not observed: "
               "no request in this capture and none sent to the host")
 _SCRIPT_EXT = re.compile(r"\.(?:js|mjs)$", re.I)
 _GONE = (404, 410)
