@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 2.5.0
 
-Answers in the terminal are tables now, and Common Crawl is no longer asked.
+Answers in the terminal are tables now, archive lookups ask the Wayback Machine only and retry when it is
+busy, and a fresh archive answer reaches a built model without a new crawl.
 
 ### Changed
 
