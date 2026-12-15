@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 2.6.0
+
+A crawl needs fewer flags, certificate transparency answers in seconds through Cert Spotter, a site that
+refuses the crawler is named instead of mistaken for a login wall, and the rest of the terminal output
+follows the table style.
 
 ### Changed
 
