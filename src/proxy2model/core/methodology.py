@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from .graph import ReasonGraph
 from .model import PRIV_RE, Model
+from .table import plural as _plural
 
 # How much each structural signal raises an area's priority for *understanding*
 # (not risk): an unwalked path teaches the most, a privileged path matters, an
@@ -250,7 +251,7 @@ def _recon(m: Model, rg: ReasonGraph, roles: list[str]) -> list[dict]:
               if n.type == "endpoint" and n.attrs.get("api_state") == "STATIC_ONLY"]
     if static:
         out.append({"step": "walk the paths found only in code",
-                    "why": f"{len(static)} endpoint(s) are referenced in scripts but were never called — the biggest map gaps",
+                    "why": f"{_plural(len(static), 'endpoint')} {'is' if len(static) == 1 else 'are'} referenced in scripts but were never called — the biggest map gaps",
                     "how": "request each in an authorised session and observe"})
     if rg.coupling()["to_third_party"]:
         out.append({"step": "account for third-party code",

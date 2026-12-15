@@ -16,6 +16,7 @@ and changed things, from the older one for things that went).
 from __future__ import annotations
 
 from .model import Model, match_key
+from .table import plural as _plural, table
 
 _ORDER = {"host": 0, "route": 1, "script": 2, "endpoint": 3, "operation": 4, "parameter": 5, "third_party": 6,
           "auth": 7, "cookie": 8, "role": 9, "tech": 10}
@@ -301,19 +302,24 @@ def format_text(d: dict) -> str:
     if d["same"]:
         out.append("No drift between these two builds.")
         return "\n".join(out)
-    out.append(f"  {s['new_workflows']} new workflow(s) · {s['new']} new · {s['changed']} changed · "
-               f"{s['gone']} gone" + (f" · {s['gone_workflows']} removed workflow(s)" if s["gone_workflows"] else ""))
+    out.append(f"  {_plural(s['new_workflows'], 'new workflow')} · {s['new']} new · {s['changed']} changed · "
+               f"{s['gone']} gone" + (f" · {_plural(s['gone_workflows'], 'removed workflow')}" if s["gone_workflows"] else ""))
     wf_new = [w for w in d["workflows"] if w["kind"] == "new_workflow"]
     wf_gone = [w for w in d["workflows"] if w["kind"] == "gone_workflow"]
     if wf_new:
-        out += ["", "NEW WORKFLOWS (connected additions, one line each)"]
+        out += ["", "NEW WORKFLOWS (connected additions)"]
         for w in wf_new:
             out.append(f"  ▸ {w['title']}  ({len(w['nodes'])} things: {w['summary']})")
-            out.append("      " + " → ".join(w["chain"]))
-            for l in w["links"]:
-                out.append(f"      {l.get('node')} {l['edge']} {l.get('from') or l.get('to')}")
+            chain = w["chain"]
+            out.append("      " + " → ".join(chain[:6]) + (f" → … {len(chain) - 6} more" if len(chain) > 6 else ""))
+            if w["links"]:
+                out.append("      joined to what was already there:")
+                out += table(("from", "edge", "to"),
+                             ((l["from"], l["edge"].upper(), l["node"]) if "from" in l else
+                              (l["node"], l["edge"].upper(), l["to"]) for l in w["links"]), indent=8, cap={0: 48, 2: 48})
             if w["evidence"]:
-                out.append("      " + ", ".join(f"ev_{i}" for i in w["evidence"]))
+                out.append("      evidence " + ", ".join(f"ev_{i}" for i in w["evidence"][:6])
+                           + (f" +{len(w['evidence']) - 6}" if len(w["evidence"]) > 6 else ""))
     if d["changed"]:
         out += ["", "CHANGED"]
         for c in d["changed"]:
@@ -321,7 +327,8 @@ def format_text(d: dict) -> str:
             for x in c["changes"]:
                 out.append(f"      {x['summary']}")
             if c["evidence"]:
-                out.append("      " + ", ".join(f"ev_{i}" for i in c["evidence"]))
+                out.append("      evidence " + ", ".join(f"ev_{i}" for i in c["evidence"][:6])
+                           + (f" +{len(c['evidence']) - 6}" if len(c["evidence"]) > 6 else ""))
     n = d["new"]
     if n["nodes"] or n["stack"] or n["edges"]:
         out += ["", "NEW"]
@@ -329,8 +336,11 @@ def format_text(d: dict) -> str:
             out.append(f"  + {x['label']}  [{x['kind']}]{_ev(x['evidence'])}")
         for x in n["stack"]:
             out.append(f"  + {x['label']}  [{x['category']}]{_ev(x['evidence'])}")
-        for x in n["edges"]:
-            out.append(f"  + {x['from']} {x['edge']} {x['to']}{_ev(x['evidence'])}")
+        if n["edges"]:
+            out.append(f"  + {_plural(len(n['edges']), 'new link')}")
+            out += table(("from", "edge", "to", "evidence"),
+                         ((x["from"], x["edge"].upper(), x["to"], _ev(x["evidence"]).strip() or "—")
+                          for x in n["edges"]), indent=4, cap={0: 48, 2: 48})
     g = d["gone"]
     if g["nodes"] or g["stack"] or g["edges"] or wf_gone:
         out += ["", "GONE (not in the newer capture, which does not show the app removed it; "
@@ -342,6 +352,9 @@ def format_text(d: dict) -> str:
             out.append(f"  - {x['label']}  [{x['kind']}]{seen}{_ev(x['evidence'])}")
         for x in g["stack"]:
             out.append(f"  - {x['label']}  [{x['category']}]")
-        for x in g["edges"]:
-            out.append(f"  - {x['from']} {x['edge']} {x['to']}{_ev(x['evidence'])}")
+        if g["edges"]:
+            out.append(f"  - {_plural(len(g['edges']), 'link')} gone")
+            out += table(("from", "edge", "to", "evidence"),
+                         ((x["from"], x["edge"].upper(), x["to"], _ev(x["evidence"]).strip() or "—")
+                          for x in g["edges"]), indent=4, cap={0: 48, 2: 48})
     return "\n".join(out)

@@ -22,6 +22,7 @@ from ..ingest.crawl import CrawlConfig, in_scope
 from . import ui
 from .build import _claimed, _write_outputs
 from .common import _out_flag, _clear_inputs, _init_key, _inputs_dir, name_for_url
+from ..core.table import plural as _plural
 
 
 def _ask(prompt: str, default: str = "") -> str:
@@ -134,7 +135,7 @@ def cmd_browse(args) -> int:
 def _session(args) -> int:
     chrome = find_chrome(args.chrome)
     if not chrome:
-        print(ui.error("no Chrome, Chromium, Edge or Brave found; install one or pass --chrome PATH"), file=sys.stderr)
+        ui.fail(ui.error("no Chrome, Chromium, Edge or Brave found; install one or pass --chrome PATH"))
         return 2
     scope = _scope_list(args.scope)
     args.scope = [s[2:] if s.startswith("*.") else s for s in scope]      # first-party, for the model
@@ -184,7 +185,7 @@ def _session(args) -> int:
         if not args.keep_login:
             shutil.rmtree(tmp, ignore_errors=True)
         hint = " (is another browse session using this login?)" if args.keep_login else ""
-        print(ui.error(f"could not start the browser: {e}{hint}"), file=sys.stderr)
+        ui.fail(ui.error(f"could not start the browser: {e}{hint}"))
         return 2
 
     recorder = Recorder(ws_url, lambda u: in_scope(u, scope), lambda items: live.ingest(items))
@@ -230,7 +231,7 @@ def _session(args) -> int:
     if recorder.error:
         print(ui.warn(f"recording stopped early: {recorder.error}"), file=sys.stderr)
     if recorder.unfinished:
-        print(ui.warn(f"{recorder.unfinished} request(s) were still loading when the session ended "
+        print(ui.warn(f"{_plural(recorder.unfinished, 'request')} {'was' if recorder.unfinished == 1 else 'were'} still loading when the session ended "
                       f"and are not recorded"), file=sys.stderr)
     live.flush()
     live.finish()

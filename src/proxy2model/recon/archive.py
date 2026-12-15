@@ -33,6 +33,7 @@ from datetime import datetime, timezone
 
 from .. import __version__
 from ..ingest.redact import redact_path
+from ..core.table import plural as _plural
 
 USER_AGENT = f"proxy2model-archive/{__version__} (+https://falc0n-researcher.github.io/proxy2model)"
 WAYBACK_CDX = "https://web.archive.org/cdx/search/cdx"
@@ -250,7 +251,7 @@ def summary_text(data: dict, top: int = 15) -> str:
         s = (data.get("sources") or {}).get(name)
         if s is None:
             continue
-        bits = [f"{s.get('records', 0)} record(s)"]
+        bits = [f"{_plural(s.get('records', 0), 'record')}"]
         if s.get("capped"):
             bits.append(f"capped at {s['capped']}")
         if s.get("error"):
@@ -258,11 +259,14 @@ def summary_text(data: dict, top: int = 15) -> str:
         L.append(f"  {name:<16} {' · '.join(bits)}")
     if data.get("masked"):
         L.append(f"  {'masked':<16} " + ", ".join(f"{n} {k}" for k, n in data["masked"].items()))
+    from ..core.table import table
     tpl = templates_of(data)
     L.append(f"  {'templates':<16} {len(tpl)}")
-    for t in tpl[:top]:
-        L.append(f"    {t['path']:<48} {t['first_seen'] or '?'} … {t['last_seen'] or '?'}  "
-                 f"{'+'.join(t['sources'])}")
+    if tpl:
+        L += table(("path", "first", "last", "status"),
+                   ((t["path"], t["first_seen"] or "?", t["last_seen"] or "?",
+                     " ".join(map(str, t.get("statuses") or [])) or "?") for t in tpl[:top]),
+                   indent=4, cap={0: 70})
     if len(tpl) > top:
         L.append(f"    … {len(tpl) - top} more (archive.json)")
     return "\n".join(L)

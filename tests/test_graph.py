@@ -225,6 +225,10 @@ def test_cli_graph_exports_and_reasons(tmp_path, capsys):
     assert main(["graph", "shop", "--out", str(out), "--format", "cypher"]) == 0
     assert "MERGE" in capsys.readouterr().out
     # reach a node
-    assert main(["graph", "shop", "--reach", "/api/x", "--out", str(out)]) == 0
+    assert main(["graph", "shop", "--reach", "/api/x", "--out", str(out), "--format", "json"]) == 0
     r = json.loads(capsys.readouterr().out)
     assert r["paths"]
+    # the default is a table, one per path, with the hops in it
+    assert main(["graph", "shop", "--reach", "/api/x", "--out", str(out)]) == 0
+    text = capsys.readouterr().out
+    assert text.startswith("how ") and "HOP  FROM" in text and "--format json" in text

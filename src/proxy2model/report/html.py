@@ -48,11 +48,6 @@ def _escape_script(s: str) -> str:
             .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029"))
 
 
-def _safe_json(obj) -> str:
-    """JSON safe to embed inside an inline <script> element."""
-    return _escape_script(json.dumps(obj, ensure_ascii=False, sort_keys=False))
-
-
 def _params_index(m: Model) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
     for e in m.edges:

@@ -129,7 +129,7 @@ def test_a_build_waits_for_a_live_one_and_clears_a_dead_ones_leftovers(tmp_path,
     for left in (".model.json.abc123.tmp", "inputs/.staging-99", "exports/.graph.json.x1y2.tmp"):
         open(os.path.join(outdir, left), "w").close()
     assert main([export(tmp_path, v2(), name="b.xml"), "-w", "shop", "--out", str(tmp_path / "out")]) == 0
-    assert "removed 3 file(s)" in capsys.readouterr().err
+    assert "removed 3 files" in capsys.readouterr().err
     assert not [k for k in _folder(outdir) if k.endswith(".tmp") or ".staging" in k]
     assert not os.path.exists(os.path.join(outdir, cli_common.BUILDING))
 

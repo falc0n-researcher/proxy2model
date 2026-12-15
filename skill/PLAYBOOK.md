@@ -81,7 +81,7 @@ For each, say what you know, what stays unknown, and the smallest next step.
 
 Derive these with citations:
 
-- **reach(node)**: shortest path(s) back to an entry point, hop by hop, each OBSERVED or INFERRED.
+- **reach(node)**: the shortest paths back to an entry point, hop by hop, each OBSERVED or INFERRED.
 - **blast(node) / touched_by(node)**: what a node affects downstream, and what it depends on upstream.
 - **trust_zones**: endpoints grouped by how identity reaches them: credentialed, seen-anonymous, privileged-looking path, no-auth-observed.
 - **communities**: feature areas. Cluster the graph without host, role and auth connectors. Name each by its shared path segment.

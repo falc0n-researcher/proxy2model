@@ -33,6 +33,10 @@ from .. import __version__
 
 USER_AGENT = f"proxy2model-osint/{__version__} (+https://falc0n-researcher.github.io/proxy2model)"
 DOH_URL = "https://dns.google/resolve"
+# Certificate transparency: Cert Spotter (SSLMate) answers in a second or two and pages with a cursor; crt.sh is
+# asked only when it fails (crt.sh is often slow or down under load). Both are free and need no key.
+CERTSPOTTER_URL = "https://api.certspotter.com/v1/issuances?domain={domain}&include_subdomains=true&expand=dns_names"
+CERTSPOTTER_PAGES = 5         # 100 certificates a page at most; the unauthenticated limit is a few queries a minute
 CT_URL = "https://crt.sh/?q=%25.{domain}&output=json"
 RDAP_BOOTSTRAP = "https://rdap.org/domain/{domain}"
 ARCHIVE_URL = "https://archive.org/wayback/available?url={url}"
@@ -334,25 +338,67 @@ def collect_email_security(domain: str, dns_txt: list[str], timeout: float, txt_
 
 # ---------------------------------------------------------- subdomains ------
 
+def _ct_names(domain: str, names) -> set[str]:
+    """Names on the domain itself or under it, never `evilexample.com`; wildcards fold into their parent."""
+    out = set()
+    for n in names:
+        n = str(n).strip().lower().lstrip("*.")
+        if (n == domain or n.endswith("." + domain)) and re.match(r"^[a-z0-9._-]+$", n):
+            out.add(n)
+    return out
+
+
+def _certspotter(domain: str, timeout: float) -> tuple[set[str], bool]:
+    """(names, more): every DNS name on the certificates Cert Spotter holds for the domain, a few pages deep."""
+    names: set[str] = set()
+    after = None
+    for _ in range(CERTSPOTTER_PAGES):
+        url = CERTSPOTTER_URL.format(domain=urllib.parse.quote(domain)) + (f"&after={after}" if after else "")
+        rows = _get_json(url, timeout)
+        if not isinstance(rows, list):
+            raise ValueError("unexpected answer")
+        for row in rows:
+            names |= _ct_names(domain, row.get("dns_names") or [])
+        if not rows or not rows[-1].get("id"):
+            return names, False
+        after = rows[-1]["id"]
+    return names, True
+
+
+def _crtsh(domain: str, timeout: float) -> set[str]:
+    data = _get_json(CT_URL.format(domain=domain), max(timeout, 15.0))
+    return _ct_names(domain, (n for row in data or [] for n in str(row.get("name_value", "")).splitlines()))
+
+
+def _why(e: Exception) -> str:
+    if isinstance(e, urllib.error.HTTPError):
+        return f"HTTP {e.code}"
+    return type(e).__name__ if not str(e) else f"{type(e).__name__}: {e}"[:120]
+
+
 def collect_subdomains(domain: str, timeout: float, cap: int = 200) -> dict:
+    """Subdomains named in certificate transparency logs: Cert Spotter first, crt.sh only if it fails."""
     out: dict = {}
-    try:
-        data = _get_json(CT_URL.format(domain=domain), max(timeout, 15.0))
-        names: set[str] = set()
-        for row in data or []:
-            for n in str(row.get("name_value", "")).splitlines():
-                n = n.strip().lower().lstrip("*.")
-                # exact domain or a true subdomain — never evilexample.com
-                if (n == domain or n.endswith("." + domain)) and re.match(r"^[a-z0-9._-]+$", n):
-                    names.add(n)
+    errors = []
+    for name, ask in (("Cert Spotter", lambda: _certspotter(domain, max(timeout, 10.0))),
+                      ("crt.sh", lambda: (_crtsh(domain, timeout), False))):
+        try:
+            names, more = ask()
+        except Exception as e:
+            errors.append(f"{name}: {_why(e)}")
+            continue
         ordered = sorted(names)
         out["count"] = len(ordered)
-        out["source"] = "certificate transparency logs"
+        out["source"] = f"certificate transparency logs ({name})"
         out["names"] = ordered[:cap]
         if len(ordered) > cap:
             out["capped"] = cap
-    except Exception as e:
-        out["error"] = f"{type(e).__name__}: {e}"
+        if more:
+            out["partial"] = f"the first {CERTSPOTTER_PAGES} pages of certificates only"
+        if errors:
+            out["fallback"] = "; ".join(errors)
+        return out
+    out["error"] = "; ".join(errors)
     return out
 
 
@@ -499,8 +545,8 @@ def run(host: str, *, timeout: float = 6.0, want_ports: bool = False,
         res.notes.append(f"front page answered {status}: header and cookie observations "
                          "describe that error page, not the application")
     elif res.http.get("security_headers_missing"):
-        res.notes.append(f"{len(res.http['security_headers_missing'])} common security "
-                         "header(s) not sent on the front page")
+        k = len(res.http['security_headers_missing'])
+        res.notes.append(f"{k} common security header{'' if k == 1 else 's'} not sent on the front page")
     if res.tls.get("note"):
         res.notes.append("TLS: " + res.tls["note"])
     if res.email_security.get("dmarc_note"):
@@ -508,108 +554,153 @@ def run(host: str, *, timeout: float = 6.0, want_ports: bool = False,
     return res
 
 
+def _day(v) -> str:
+    """Any date the sources give (ISO 8601, `Jan  5 23:59:59 2027 GMT`, a Wayback `20261206195554`) as YYYY-MM-DD;
+    anything else unchanged."""
+    import datetime as _dt
+    v = ("" if v is None else str(v)).strip()
+    if re.fullmatch(r"\d{8}(\d{6})?", v):
+        return f"{v[:4]}-{v[4:6]}-{v[6:8]}"
+    if re.match(r"\d{4}-\d{2}-\d{2}", v):
+        return v[:10]
+    for fmt in ("%b %d %H:%M:%S %Y %Z", "%b  %d %H:%M:%S %Y %Z"):
+        try:
+            return _dt.datetime.strptime(v, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            pass
+    return v or "—"
+
+
+def _cut(v: str, n: int = 96) -> str:
+    v = str(v)
+    return v if len(v) <= n else v[: n - 1] + "…"
+
+
 def render_text(r: OsintResult) -> str:
-    """A compact, human-readable summary. No value is invented; gaps say so."""
-    L: list[str] = []
-    L.append(f"OSINT · {r.host}  (domain {r.domain})   {r.generated_at}")
-    L.append("")
+    """A compact, human-readable summary in the CLI's shared style (UPPERCASE sections, aligned labels, tables).
+    No value is invented; gaps say so."""
+    from ..core.table import table, plural
+    when = (r.generated_at or "?").replace("T", " ").replace("Z", " UTC")
+    L: list[str] = [f"{r.host} · OSINT · domain {r.domain} · collected {when}"]
+
+    def section(title):
+        L.extend(["", title])
 
     def line(k, v):
-        L.append(f"  {k:<16} {v}")
+        L.append(f"  {k:<14} {'—' if v in (None, '') else v}")
 
-    L.append("DNS")
+    def items(k, vals, width=84):                       # a list, wrapped under its label instead of cut off
+        row, first = "", True
+        for v in vals:
+            if row and len(row) + len(v) + 2 > width:
+                line(k if first else "", row + ",")
+                row, first = "", False
+            row = f"{row}, {v}" if row else v
+        if row:
+            line(k if first else "", row)
+
+    section("DNS")
     if r.dns.get("error"):
         line("error", r.dns["error"])
     for t in DNS_TYPES:
-        if r.dns.get(t):
-            line(t, ", ".join(r.dns[t][:6]) + (" …" if len(r.dns[t]) > 6 else ""))
-    L.append("")
+        vals = r.dns.get(t) or []
+        if not vals:
+            continue
+        if t == "TXT":                                   # long verification strings: one record per line
+            for i, v in enumerate(vals[:8]):
+                line(t if i == 0 else "", _cut(v))
+            if len(vals) > 8:
+                line("", f"… {len(vals) - 8} more")
+        else:
+            items(t, vals[:8] + ([f"… {len(vals) - 8} more"] if len(vals) > 8 else []))
 
-    L.append("TLS")
+    section("TLS")
     if r.tls.get("error"):
         line("error", r.tls["error"])
     else:
+        days = r.tls.get("days_until_expiry")
         line("version", r.tls.get("tls_version"))
         line("issuer", r.tls.get("issuer"))
-        line("expires", f"{r.tls.get('not_after')} ({r.tls.get('days_until_expiry')} days)")
-        line("SAN", f"{len(r.tls.get('san', []))} names")
-    L.append("")
+        line("expires", _day(r.tls.get("not_after")) + (f"  (in {plural(days, 'day')})" if isinstance(days, int) and
+                                                         days >= 0 else "  (expired)" if isinstance(days, int) else ""))
+        line("names", plural(len(r.tls.get("san", [])), "name") + " on the certificate")
 
-    L.append("HTTP")
+    section("HTTP")
     if r.http.get("error"):
         line("error", r.http["error"])
     else:
+        present = r.http.get("security_headers_present", {}) or {}
+        missing = r.http.get("security_headers_missing", []) or []
         line("status", r.http.get("status"))
-        line("server", r.http.get("headers", {}).get("server", "—"))
-        line("sec headers", f"{len(r.http.get('security_headers_present', {}))} present, "
-                            f"{len(r.http.get('security_headers_missing', []))} missing")
-        if r.http.get("security_headers_missing"):
-            line("  missing", ", ".join(r.http["security_headers_missing"]))
-    L.append("")
+        line("server", r.http.get("headers", {}).get("server"))
+        line("sec headers", f"{len(present)} present · {len(missing)} missing")
+        items("present", list(present))
+        items("missing", list(missing))
 
     if r.technology:
-        L.append("Technology")
+        section("TECHNOLOGY")
         line("detected", ", ".join(t["name"] for t in r.technology))
-        L.append("")
 
-    L.append("Email security")
-    line("SPF", r.email_security.get("spf_note", "—"))
+    section("EMAIL SECURITY")
+    line("SPF", r.email_security.get("spf_note"))
     line("DMARC", r.email_security.get("dmarc_policy") or r.email_security.get("dmarc_note")
-         or ("unknown: the lookup failed" if r.email_security.get("error") else "—"))
-    if r.email_security.get("error"):
-        line("error", r.email_security["error"])
+         or ("unknown: the lookup failed" if r.email_security.get("error") else None))
     if r.email_security.get("dkim_selector_found"):
         line("DKIM", f"selector '{r.email_security['dkim_selector_found']}' found")
-    L.append("")
+    if r.email_security.get("error"):
+        line("error", r.email_security["error"])
 
-    if r.subdomains.get("count") is not None:
-        L.append(f"Subdomains ({r.subdomains['count']} via certificate transparency)")
-        for n in r.subdomains.get("names", [])[:15]:
-            L.append(f"    {n}")
-        if r.subdomains.get("capped"):
-            L.append(f"    … capped at {r.subdomains['capped']}")
-        L.append("")
+    sd = r.subdomains or {}
+    if sd.get("count") is not None:
+        src = re.search(r"\((.+)\)", sd.get("source") or "")
+        section(f"SUBDOMAINS · {sd['count']}" + (f" · from {src.group(1)}" if src else ""))
+        if sd.get("partial"):
+            L.append(f"  note: {sd['partial']}")
+        names = sd.get("names", [])[:30]
+        if names:
+            w = max(len(n) for n in names) + 2
+            per = max(1, min(3, 100 // w))
+            for i in range(0, len(names), per):
+                L.append("  " + "".join(f"{n:<{w}}" for n in names[i:i + per]).rstrip())
+        more = sd["count"] - len(names)
+        if more > 0:
+            L.append(f"  … {more} more (osint.json)")
+    elif sd.get("error"):
+        section("SUBDOMAINS")
+        line("error", sd["error"])
 
     if r.registration and not r.registration.get("error"):
-        L.append("Registration")
+        section("REGISTRATION")
         line("registrar", r.registration.get("registrar"))
-        line("created", r.registration.get("registration"))
-        line("expires", r.registration.get("expiration"))
-        L.append("")
+        line("created", _day(r.registration.get("registration")))
+        line("expires", _day(r.registration.get("expiration")))
 
     if r.ip_geo and not r.ip_geo.get("error"):
-        L.append("Hosting")
+        section("HOSTING")
         line("IP", r.ip_geo.get("ip"))
         line("network", r.ip_geo.get("network"))
         if r.ip_geo.get("country"):
             line("country", r.ip_geo.get("country"))
-        L.append("")
 
     if r.files:
-        L.append("Well-known files")
+        section("WELL-KNOWN FILES")
         if r.files.get("robots"):
-            line("robots.txt", f"{len(r.files['robots'].get('disallow', []))} Disallow rule(s)")
+            line("robots.txt", plural(len(r.files["robots"].get("disallow", [])), "Disallow rule"))
         if r.files.get("security_txt"):
             line("security.txt", "present")
         if r.files.get("sitemap"):
             line("sitemap.xml", "present")
-        L.append("")
 
     if r.archive.get("archived"):
-        L.append("Archive")
-        line("wayback", f"last snapshot {r.archive.get('last_snapshot')}")
-        L.append("")
+        section("ARCHIVE")
+        line("wayback", f"last snapshot {_day(r.archive.get('last_snapshot'))}")
 
     if r.ports.get("open"):
-        L.append("Open ports (TCP connect)")
-        for p in r.ports["open"]:
-            L.append(f"    {p['port']:<6} {p['service']}")
-        L.append("")
+        section(f"OPEN PORTS · {len(r.ports['open'])} (TCP connect)")
+        L += table(("port", "service"), ((p["port"], p["service"]) for p in r.ports["open"]), right=(0,))
 
     if r.notes:
-        L.append("Notes")
-        for n in r.notes:
-            L.append(f"  · {n}")
-        L.append("")
-    L.append("Observations only — nothing here is a vulnerability. Authorized targets only.")
+        section("NOTES")
+        L += [f"  • {n}" for n in r.notes]
+    L += ["", "Observations only — nothing here is a vulnerability. Authorized targets only."]
     return "\n".join(L)

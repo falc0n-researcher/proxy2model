@@ -104,6 +104,18 @@ def error(msg: str) -> str:
     return style("error:", "red", "bold", stream=sys.stderr) + " " + msg
 
 
+def fail(*parts, sep: str = " ", **_ignored) -> None:
+    """An error, the same way everywhere: `error: what went wrong` in red, then any further lines indented.
+    Takes print()'s arguments, so a print(..., file=sys.stderr) before `return 2` becomes ui.fail(...)."""
+    text = sep.join(str(p) for p in parts).strip("\n")
+    if text.lower().startswith("error:"):
+        text = text[6:].lstrip()
+    first, *rest = text.split("\n")
+    out = [style("error:", "red", "bold", stream=sys.stderr) + " " + first]
+    out += [("  " + ln if ln and not ln.startswith(" ") else ln) for ln in rest]
+    print("\n".join(out), file=sys.stderr, flush=True)
+
+
 # ------------------------------------------------------------------ verbosity, stages, live progress --
 
 LEVEL = 1          # 0 = -q (errors and the report path), 1 = normal, 2 = -v (every page and every skip)

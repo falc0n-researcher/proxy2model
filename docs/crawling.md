@@ -3,7 +3,7 @@
 `proxy2model crawl` builds the same model from a live app, with no proxy and no export, and no one at the keyboard (to use the app yourself while it records, see `browse` in [capture.md](capture.md#-your-own-browser)). With Chrome or Chromium installed it runs the app in a real browser, so JavaScript executes and the real XHR/fetch traffic is recorded. It clicks through menus and buttons, submits safe forms, follows hash and history routes, then requests the GET endpoints the scripts name that the UI never fired. Without a browser it falls back to a static crawler (links, forms, sitemap, assets).
 
 ```bash
-proxy2model crawl https://shop.example.com/ -w shop --yes --role anon
+proxy2model crawl https://shop.example.com/ -w shop --yes      # role anon, osint and archive by default
 proxy2model crawl https://shop.example.com/ -w shop --yes --role user \
     --auth-login /rest/user/login --auth-body @login.json --auth-token authentication.token
 proxy2model cross-role shop --low anon --high user
@@ -13,7 +13,7 @@ Traffic passes through the same parser and redaction as an export, in memory. No
 
 While it runs, one line shows the elapsed time, a bar against the nearer limit (time or requests), the counts so far and the page being worked on; piped or in CI it prints a plain line every 15 seconds instead. Each stage ends in a `✓`, `!` or `✗` line, failures say why, and a `note` says what a result means, such as a login wall when only one page was reached. `-q` prints only errors and the report path; `-v` adds every page and every skip count.
 
-`--archive` adds the historical surface: which URLs public web archives hold for the start host, set beside what the crawl reached, archived and never observed. It asks only the archives, never the target; see [archive.md](archive.md).
+A crawl needs fewer flags than a build. With no cookie, header, token, login or journey it is anonymous, so its role is `anon` unless `--role` says otherwise. For a public host it also runs light recon (`--osint`: DNS, TLS, headers, certificate transparency) and asks the Wayback Machine which URLs it holds (`--archive`): the historical surface, set beside what the crawl reached, archived and never observed, asked of the archive and never the target (see [archive.md](archive.md)). Turn either off with `--no-osint` or `--no-archive`. For localhost, a private address or a `.test`/`.local` name both stay off unless asked for, since public services know nothing about them. A build from a file stays offline: there both are opt-in.
 
 ---
 

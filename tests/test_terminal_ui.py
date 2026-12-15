@@ -176,3 +176,66 @@ def test_a_piped_answer_has_no_escape_codes(tmp_path, capsys, monkeypatch):
         assert "\x1b[" not in text and "  METHOD  " in text or "  KIND  " in text or "  STATE  " in text
     assert main(["gaps", "js", "--out", out]) == 0
     assert "\x1b[" not in capsys.readouterr().out
+
+
+def test_a_refused_start_page_is_named_not_mistaken_for_a_login_wall(tmp_path, capsys):
+    # an edge (here dressed as Akamai) answers 403 "Access Denied" before the app sees the request
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from proxy2model.cli import main
+
+    class Edge(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b"<HTML><HEAD><TITLE>Access Denied</TITLE></HEAD><BODY>You don't have permission</BODY></HTML>"
+            self.send_response(403)
+            self.send_header("Server", "AkamaiGHost")
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Edge)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{srv.server_address[1]}/"
+        assert main(["crawl", url, "-w", "edge", "--yes", "--delay", "0", "--browser", "off",
+                     "--out", str(tmp_path)]) == 0
+    finally:
+        srv.shutdown()
+    got = capsys.readouterr()
+    flat = " ".join((got.err + got.out).split())
+    assert "403 Access Denied from Akamai" in flat
+    assert "the start page answered 403 (Access Denied) from Akamai's edge" in flat
+    assert "login wall" not in flat
+
+
+def test_browser_client_hints_are_not_masked_as_personal_data():
+    from proxy2model.ingest.redact import _is_sensitive_header
+    assert not _is_sensitive_header("Sec-CH-UA-Mobile") and not _is_sensitive_header("sec-ch-ua-platform")
+    assert _is_sensitive_header("X-Mobile-Number") and _is_sensitive_header("Authorization")
+
+
+def test_a_crawl_defaults_to_anon_and_to_recon_only_for_public_hosts():
+    from proxy2model.cli.build import _is_public_host
+    assert _is_public_host("shop.example.com") and _is_public_host("8.8.8.8")
+    for local in ("localhost", "127.0.0.1", "10.0.0.4", "[::1]", "juice", "shop.test", "app.local", "x.example"):
+        assert not _is_public_host(local), local
+    import argparse
+    import proxy2model.cli.app as app
+    seen = {}
+    real = argparse.ArgumentParser.parse_known_args
+    def grab(self, *a, **k):
+        ns, extra = real(self, *a, **k)
+        seen.update(vars(ns))
+        raise SystemExit(0)
+    argparse.ArgumentParser.parse_known_args = grab
+    try:
+        try:
+            app._main(["crawl", "https://shop.example.com/", "--yes"])
+        except SystemExit:
+            pass
+    finally:
+        argparse.ArgumentParser.parse_known_args = real
+    assert seen["osint"] is None and seen["archive"] is None and seen["role"] is None   # resolved in cmd_crawl

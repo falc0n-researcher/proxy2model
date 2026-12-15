@@ -16,6 +16,7 @@ const cmp=(a,b)=>a<b?-1:a>b?1:0;
 
 /* ---- lexing ---- */
 const TOKEN=/\s*(?:(\()|(\))|([A-Za-z_][\w.\-]*:(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s()]+))|("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|([^\s()"']+))/y;
+function pl(n,w){return n+" "+w+(n===1?"":"s");}
 function unquote(s){return s.length>=2&&s[0]===s[s.length-1]&&(s[0]==='"'||s[0]==="'")?s.slice(1,-1).split("\\"+s[0]).join(s[0]):s;}
 function lex(text){
   const toks=[];let pos=0;text=text.trim();
@@ -216,7 +217,7 @@ function walk(ctx,nid,depth,dir){
   const rows=[...res].filter(([id])=>ctx.nodeById.has(id)).map(([id,d])=>{const n=ctx.nodeById.get(id);return{hops:d,type:n.type,label:n.label,source:n.source};})
     .sort((a,b)=>a.hops-b.hops||cmp(a.type,b.type)||cmp(a.label,b.label));
   return{kind:"nodes",columns:["hops","type","label","source"],rows,
-    note:rows.length+" node(s) "+(dir==="out"?"downstream of":"upstream of")+" "+label(ctx,nid)+" (depth "+depth+")",total:rows.length};
+    note:pl(rows.length,"node")+" "+(dir==="out"?"downstream of":"upstream of")+" "+label(ctx,nid)+" (depth "+depth+")",total:rows.length};
 }
 function paths(ctx,start,goal,limit=3,maxDepth=8){
   const back=goal===null,found=[],seen=new Map([[start,0]]);
@@ -237,7 +238,7 @@ function paths(ctx,start,goal,limit=3,maxDepth=8){
 function pathsResult(ctx,ps,title){
   const rows=[];
   ps.forEach((p,n)=>p.forEach((h,i)=>rows.push({path:n+1,hop:i+1,from:label(ctx,h.from),edge:h.edge,state:h.state,to:label(ctx,h.to),evidence:h.evidence})));
-  return{kind:"paths",columns:["path","hop","from","edge","state","to","evidence"],rows,note:ps.length?ps.length+" path(s): "+title:"no path: "+title,total:ps.length};
+  return{kind:"paths",columns:["path","hop","from","edge","state","to","evidence"],rows,note:ps.length?pl(ps.length,"path")+": "+title:"no path: "+title,total:ps.length};
 }
 const HELP="BQL — filters and graph verbs over this model. Fields: req.method req.host req.path req.template req.header req.body resp.code resp.mime resp.header resp.body role id | node.type node.label node.id node.layer node.source node.role node.state node.evidence node.attr.<name> | edge.type edge.state edge.src edge.dst edge.src.type edge.dst.type edge.src.label edge.dst.label. Operators: eq ne cont ncont like regex gt gte lt lte. Combine with AND OR NOT ( ) and end with `limit N`. Verbs: reach <node> · blast <node> [depth N] · upstream <node> · neighbors <node> · path <a> to <b> · osint [section] · unknowns · stats · help.";
 
@@ -250,7 +251,7 @@ function run(db,text,limit=DEFAULT_LIMIT){
   if(first==="help")return{kind:"text",columns:[],rows:[],note:HELP,total:null};
   if(first==="stats"){const s=db.stats||{};return{kind:"table",columns:["metric","value"],rows:Object.entries(s).map(([metric,value])=>({metric,value})),note:"graph.db",total:Object.keys(s).length};}
   if(first==="unknowns"){const rows=db.unknowns.map(u=>({type:u.type,entity:u.entity,we_dont_know:u.we_dont_know,next_step:u.next_step}));
-    return{kind:"table",columns:["type","entity","we_dont_know","next_step"],rows,note:rows.length+" unknown(s)",total:rows.length};}
+    return{kind:"table",columns:["type","entity","we_dont_know","next_step"],rows,note:pl(rows.length,"unknown")+"",total:rows.length};}
   if(first==="osint"){
     if(!db.osint)return{kind:"facts",columns:["section","key","value"],rows:[],note:"no OSINT stored yet — build with OSINT enabled (the default)",total:0};
     const sec=rest.toLowerCase(),rows=db.facts.filter(f=>!rest||f.section.toLowerCase()===sec);
@@ -269,7 +270,7 @@ function run(db,text,limit=DEFAULT_LIMIT){
     if(first==="upstream")return walk(ctx,nid,depth,"in");
     const d=walk(ctx,nid,depth,"out"),u=walk(ctx,nid,depth,"in");
     const rows=d.rows.map(r=>Object.assign({direction:"out"},r)).concat(u.rows.map(r=>Object.assign({direction:"in"},r)));
-    return{kind:"nodes",columns:["direction","hops","type","label","source"],rows,note:rows.length+" node(s) within "+depth+" hop(s) of "+label(ctx,nid),total:rows.length};
+    return{kind:"nodes",columns:["direction","hops","type","label","source"],rows,note:pl(rows.length,"node")+" within "+pl(depth,"hop")+" of "+label(ctx,nid),total:rows.length};
   }
   return runFilter(ctx,text,limit);
 }

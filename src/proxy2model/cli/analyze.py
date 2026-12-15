@@ -24,6 +24,7 @@ from ..core.changes import diff_models
 from ..export.openapi import to_openapi
 from ..db import store, bql
 from . import ui
+from ..core.table import plural as _plural
 from .common import (
     _init_key, _db_path, _model_path, _reload,
 )
@@ -36,14 +37,14 @@ def cmd_q(args) -> int:
     try:
         conn = bql.connect(path)
     except (ValueError, sqlite3.Error) as e:
-        print(f"could not open {path}: {e}", file=sys.stderr)
+        ui.fail(f"could not open {path}: {e}")
         return 2
 
     def run_one(text: str) -> int:
         try:
             res = bql.run_query(conn, text, limit=args.limit)
         except (bql.BQLError, sqlite3.Error) as e:
-            print(f"error: {e}", file=sys.stderr)
+            ui.fail(f"error: {e}")
             return 2
         if args.format == "json":
             print(bql.render_json(res))
@@ -91,15 +92,14 @@ def cmd_crossrole(args) -> int:
     if m is None:
         return 2
     if args.low == args.high:
-        print(f"--low and --high are both {args.low!r}; compare two different roles "
-              f"(model has: {', '.join(sorted(m.roles)) or 'none'})", file=sys.stderr)
+        ui.fail(f"--low and --high are both {args.low!r}; compare two different roles "
+              f"(model has: {', '.join(sorted(m.roles)) or 'none'})")
         return 2
     missing = [r for r in (args.low, args.high) if r not in m.roles]
     if missing:
-        print(f"role(s) not in this model: {', '.join(missing)} "
+        ui.fail(f"role(s) not in this model: {', '.join(missing)} "
               f"(model has: {', '.join(sorted(m.roles)) or 'none'}).\n"
-              f"Build each capture with --role <name> into the same --out/--webapp.",
-              file=sys.stderr)
+              f"Build each capture with --role <name> into the same --out/--webapp.")
         return 2
     result = cross_role(m, args.low, args.high)
     if args.json:
@@ -156,11 +156,11 @@ def cmd_osint(args) -> int:
     host = args.host.strip().lower().replace("https://", "").replace("http://", "")
     host = host.split("/")[0].split(":")[0]
     if not re.match(r"^[a-z0-9.\-]{1,253}$", host) or "." not in host:
-        print(f"not a hostname: {args.host!r}", file=sys.stderr)
+        ui.fail(f"not a hostname: {args.host!r}")
         return 2
     if re.match(r"^\d{1,3}(\.\d{1,3}){3}$", host):
-        print(f"{host} is an IP address — osint needs a hostname "
-              "(DNS, certificate transparency and RDAP are domain lookups)", file=sys.stderr)
+        ui.fail(f"{host} is an IP address — osint needs a hostname "
+              "(DNS, certificate transparency and RDAP are domain lookups)")
         return 2
     archive_only = getattr(args, "archive_only", False)
     want_archive = archive_only or getattr(args, "archive", False)
@@ -171,16 +171,14 @@ def cmd_osint(args) -> int:
                 "live requests to the target and to public services (DNS, TLS, HTTP"
                 + (", TCP ports" if args.ports else "") + ", CT logs, RDAP"
                 + (", web archives" if want_archive else "") + ")")
-        print(
+        ui.fail(
             f"osint sends {what}.\n"
             f"Only run this against hosts you are authorized to test.\n"
             f"  target: {host}\n"
-            "Re-run with --yes to confirm you have authorization.",
-            file=sys.stderr)
+            "Re-run with --yes to confirm you have authorization.")
         return 2
     if os.environ.get("PROXY2MODEL_OFFLINE") == "1":
-        print("osint makes network requests and PROXY2MODEL_OFFLINE=1 is set; unset it to run recon",
-              file=sys.stderr)
+        ui.fail("osint makes network requests and PROXY2MODEL_OFFLINE=1 is set; unset it to run recon")
         return 2
 
     outdir = os.path.join(args.out, args.webapp) if args.webapp else None
@@ -211,7 +209,7 @@ def cmd_osint(args) -> int:
                 f.write(blob)
             wrote.append(args.out_file)
     except OSError as e:
-        print(f"could not write osint report: {e}", file=sys.stderr)
+        ui.fail(f"could not write osint report: {e}")
         return 2
     if args.json:
         doc = result.to_dict() if result else {"host": host}
@@ -239,7 +237,7 @@ def cmd_osint(args) -> int:
                         print(f"warning: graph.db was damaged; kept it aside as {dbs['damaged']}",
                               file=sys.stderr)
                     print(f"graph.db updated ({dbs['external_nodes']} external nodes, "
-                          f"{dbs['osint_runs']} recon run(s) stored)", file=sys.stderr)
+                          f"{_plural(dbs['osint_runs'], 'recon run')} stored)", file=sys.stderr)
                 except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as e:
                     print(f"could not update graph.db: {e}", file=sys.stderr)
             if archive_data is not None and _refold(args):
@@ -290,11 +288,43 @@ def _render_reason(rg, m) -> str:
     L += table(("zone", "endpoints"), ((z, len(rows)) for z, rows in zones.items()), right=(1,))
     L.append("")
     coup = rg.coupling()
-    L.append(f"COUPLING — {len(coup['cross_community'])} cross-area edge(s), "
+    L.append(f"COUPLING — {_plural(len(coup['cross_community']), 'cross-area edge')}, "
              f"{len(coup['to_third_party'])} to third parties")
     L.append("")
     L.append("Source: model graph · Model call: none")
     return "\n".join(L)
+
+
+def _render_walk(r: dict, kind: str) -> str:
+    """graph --reach / --blast / --touched-by as tables (--format json keeps the raw structure)."""
+    from ..core.table import table
+    ev = lambda ids: ", ".join(f"ev_{i}" for i in (ids or [])[:3]) or "—"
+    if kind == "reach":
+        paths = r.get("paths") or []
+        lines = [f"how {r['label']} is reached · {ui.plural(len(paths), 'path')}"
+                 + ("  (it is an entry point itself)" if r.get("entry") else "")]
+        if not paths:
+            lines.append("  no path into it was found in the capture")
+        for k, pth in enumerate(paths, 1):
+            lines += ["", f"path {k} · from {pth.get('entry', '?')}"]
+            lines += table(("hop", "from", "edge", "to", "state", "evidence"),
+                           ((h_i, h["from"], h["edge"], h["to"], h.get("state") or "—", ev(h.get("evidence")))
+                            for h_i, h in enumerate(pth.get("hops") or [], 1)), right=(0,), cap={1: 48, 3: 48})
+    else:
+        side = "downstream" if kind == "blast" else "upstream"
+        groups = r.get(side) or {}
+        n = sum(len(v) for v in groups.values())
+        verb = "what depends on" if kind == "blast" else "what leads to"
+        lines = [f"{verb} {r['label']} · {ui.plural(n, 'node')} within {ui.plural(r.get('depth') or 0, 'hop')}"]
+        if not n:
+            lines.append("  nothing connected in the capture")
+        rows = [(x.get("hop", "?"), typ, x["label"], x.get("via") or "—", ev(x.get("evidence")))
+                for typ, items in groups.items() for x in items]
+        rows.sort(key=lambda t: (t[0], t[1], t[2]))
+        if rows:
+            lines += table(("hop", "type", "node", "via", "evidence"), rows, right=(0,), cap={2: 64})
+    lines += ["", "Source: model graph · Model call: none  (--format json for the raw structure)"]
+    return "\n".join(lines)
 
 
 def cmd_graph(args) -> int:
@@ -322,7 +352,7 @@ def cmd_graph(args) -> int:
                 continue
             scored.append(((rank, n.type in leaf, len(n.label)), nid))
         if not scored:
-            print(f"no node matches {target!r}", file=sys.stderr)
+            ui.fail(f"no node matches {target!r}")
             return 2
         scored.sort()
         nid = scored[0][1]
@@ -332,7 +362,10 @@ def cmd_graph(args) -> int:
             result = rg.blast(nid, depth=args.depth)
         else:
             result = rg.touched_by(nid, depth=args.depth)
-        print(json.dumps(result, indent=2))
+        if args.format == "json":
+            print(json.dumps(result, indent=2))
+        else:
+            print(ui.paint(_render_walk(result, "reach" if args.reach else "blast" if args.blast else "touched-by")))
         return 0
 
     fmt = args.format
@@ -352,7 +385,7 @@ def cmd_graph(args) -> int:
             with atomic_write(args.out_file) as f:
                 f.write(out)
         except OSError as e:
-            print(f"could not write {args.out_file}: {e}", file=sys.stderr)
+            ui.fail(f"could not write {args.out_file}: {e}")
             return 2
         print(f"wrote {args.out_file}", file=sys.stderr)
     else:
@@ -423,7 +456,7 @@ def cmd_methodology(args) -> int:
             with atomic_write(args.out_file) as f:
                 f.write(out)
         except OSError as e:
-            print(f"could not write {args.out_file}: {e}", file=sys.stderr)
+            ui.fail(f"could not write {args.out_file}: {e}")
             return 2
         print(f"wrote {args.out_file}", file=sys.stderr)
     else:
@@ -453,7 +486,7 @@ def cmd_export_v1(args) -> int:
         with atomic_write(args.output) as f:
             f.write(dumps(doc))
     except OSError as e:
-        print(ui.error(f"could not write {args.output}: {e}"), file=sys.stderr)
+        ui.fail(ui.error(f"could not write {args.output}: {e}"))
         return 2
     unreached = sum(e["state"] == "named_but_unreached" for e in doc["endpoints"])
     flagged = sum(e["cross_role_flag"] for e in doc["endpoints"])
@@ -478,7 +511,7 @@ def cmd_openapi(args) -> int:
         with atomic_write(args.output) as f:
             f.write(text + "\n")
     except OSError as e:
-        print(ui.error(f"could not write {args.output}: {e}"), file=sys.stderr)
+        ui.fail(ui.error(f"could not write {args.output}: {e}"))
         return 2
     print(ui.ok(f"wrote {args.output}  ({len(spec['paths'])} paths, "
                 f"{sum(len(v) for v in spec['paths'].values())} operations)"), file=sys.stderr)
@@ -503,10 +536,15 @@ def cmd_gaps(args) -> int:
         print()
         if not g["gaps"]:
             print("no gap was found in this capture")
+        w = len(f"#{len(g['gaps'])}")
         for i, gap in enumerate(g["gaps"], 1):
-            print(f"#{i}  [{gap['leverage']:>2}]  {gap['entity']}")
+            if i > 1:
+                print()
+            ev = gap["evidence"] or []
+            print(f"{'#' + str(i):<{w}}  [{gap['leverage']:>2}]  {gap['entity']}")
             print(f"      known:   {'; '.join(gap['we_know'])}"
-                  + (f"  ({', '.join(f'ev_{i}' for i in gap['evidence'])})" if gap["evidence"] else ""))
+                  + (f"  ({', '.join(f'ev_{x}' for x in ev[:3])}{f' +{len(ev) - 3}' if len(ev) > 3 else ''})"
+                     if ev else ""))
             print(f"      unknown: {gap['unknown']}")
             print(f"      why:     {' · '.join(gap['why'])}")
             print(f"      next:    {gap['next']}")
@@ -521,8 +559,8 @@ def cmd_changes(args) -> int:
     if new is None:
         return 2
     if bool(args.against) == bool(args.against_build):
-        print("give exactly one of --against OLD_MODEL_JSON or --against-build "
-              "(an id from graph.db's build history, or `previous`)", file=sys.stderr)
+        ui.fail("give exactly one of --against OLD_MODEL_JSON or --against-build "
+              "(an id from graph.db's build history, or `previous`)")
         return 2
     try:
         if args.against:
@@ -538,20 +576,20 @@ def cmd_changes(args) -> int:
                 if bid is None:
                     rows = conn.execute("SELECT id FROM builds ORDER BY id DESC LIMIT 2").fetchall()
                     if len(rows) < 2:
-                        print("graph.db holds only one build so far — build again after "
-                              "the app changes", file=sys.stderr)
+                        ui.fail("graph.db holds only one build so far — build again after "
+                              "the app changes")
                         return 2
                     bid = rows[1][0]
                 snap = store.load_build(conn, bid)
             finally:
                 conn.close()
             if snap is None:
-                print(f"no build #{bid} in graph.db", file=sys.stderr)
+                ui.fail(f"no build #{bid} in graph.db")
                 return 2
             old = from_dict(snap)
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as e:
         what = f"--against {args.against}" if args.against else "the stored build"
-        print(f"could not load {what}: {e}", file=sys.stderr)
+        ui.fail(f"could not load {what}: {e}")
         return 2
     d = diff_models(old, new)
     if args.json:
@@ -601,7 +639,7 @@ def cmd_falsify(args) -> int:
             with atomic_write(args.out_file) as f:
                 f.write(out)
         except OSError as e:
-            print(f"could not write {args.out_file}: {e}", file=sys.stderr)
+            ui.fail(f"could not write {args.out_file}: {e}")
             return 2
         print(f"wrote {args.out_file}", file=sys.stderr)
     else:
@@ -616,7 +654,7 @@ def cmd_animate(args) -> int:
         try:
             m = build(list(parse_items(args.log)), name=args.webapp)
         except (OSError, ValueError, SyntaxError) as e:
-            print(f"could not read {args.log}: {e}", file=sys.stderr)
+            ui.fail(f"could not read {args.log}: {e}")
             return 2
     else:
         path = _model_path(args)
@@ -629,7 +667,7 @@ def cmd_animate(args) -> int:
         try:
             write_svg(m, args.svg)
         except OSError as e:
-            print(f"could not write {args.svg}: {e}", file=sys.stderr)
+            ui.fail(f"could not write {args.svg}: {e}")
             return 2
         print(f"wrote {args.svg}")
     else:

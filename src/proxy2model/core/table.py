@@ -60,3 +60,8 @@ def pairs(items: Iterable[tuple[str, object]], *, indent: int = 2) -> list[str]:
         return []
     w = max(len(k) for k, _ in items)
     return [(" " * indent + k.ljust(w) + "   " + v).rstrip() for k, v in items]
+
+
+def plural(n, noun: str, many: str | None = None) -> str:
+    """`1 request`, `3 requests`; `many` for irregular nouns (`1 entry`, `2 entries`)."""
+    return f"{n} {noun if n == 1 else (many or noun + 's')}"

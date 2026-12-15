@@ -4,7 +4,7 @@ A capture shows what you walked. Public web archives show what the app *used to*
 
 ```bash
 proxy2model build history.xml -w shop --archive          # during a build (primary host)
-proxy2model crawl https://shop.example.com/ -w shop --yes --archive
+proxy2model crawl https://shop.example.com/ -w shop --yes            # on by default for a public host
 proxy2model osint shop.example.com --archive-only -w shop --yes   # ask again; refreshes a built model
 proxy2model query shop "what was archived but not seen now"
 ```

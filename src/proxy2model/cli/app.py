@@ -54,12 +54,19 @@ class _Stopped(KeyboardInterrupt):
     """SIGTERM, raised where the process is, so half-written files are removed as for Ctrl-C."""
 
 
-def _archive_flags(p, full: bool = True) -> None:
-    """--archive and its limits: public web archives, opt-in, never the target itself."""
-    p.add_argument("--archive", action="store_true",
-                   help="also ask the Wayback Machine which URLs it holds for the host, kept as a separate, "
-                        "archived surface (off by default; nothing is sent to the host; PROXY2MODEL_OFFLINE=1 "
-                        "forces it off)")
+def _archive_flags(p, full: bool = True, on: bool = False) -> None:
+    """--archive and its limits: public web archives, never the target itself. Opt-in for a build from a file
+    (which stays offline); on by default for crawl, which is online anyway (--no-archive turns it off)."""
+    if on:
+        p.add_argument("--archive", action=argparse.BooleanOptionalAction, default=None,
+                       help="ask the Wayback Machine which URLs it holds for the host, kept as a separate, "
+                            "archived surface (on by default for a crawl of a public host; nothing is sent to the host; "
+                            "PROXY2MODEL_OFFLINE=1 forces it off)")
+    else:
+        p.add_argument("--archive", action="store_true",
+                       help="also ask the Wayback Machine which URLs it holds for the host, kept as a separate, "
+                            "archived surface (off by default; nothing is sent to the host; PROXY2MODEL_OFFLINE=1 "
+                            "forces it off)")
     p.add_argument("--archive-cap", type=_positive, default=2000, metavar="N",
                    help="most archive records kept (default: 2000)")
     p.add_argument("--archive-timeout", type=float, default=20.0, metavar="SEC",
@@ -119,15 +126,32 @@ def main(argv=None) -> int:
             signal.signal(signal.SIGTERM, old)
 
 
+class _Parser(argparse.ArgumentParser):
+    """argparse with the same error look as the rest of the tool: `error: …`, the command's one-line usage,
+    and where to read more, instead of the root usage block for a mistake in one command's flags."""
+
+    def short_usage(self) -> str:
+        pos = [(a.metavar or a.dest).upper() if not isinstance(a.metavar, str) or a.metavar.islower()
+               else a.metavar for a in self._actions
+               if not a.option_strings and not isinstance(a, argparse._SubParsersAction)]
+        if self.prog == "proxy2model":
+            return "proxy2model <command> [options]"
+        return " ".join([self.prog, *pos, "[options]"])
+
+    def error(self, message):
+        ui.fail(f"{message}\nusage: {self.short_usage()}\nsee:   {self.prog} --help")
+        raise SystemExit(2)
+
+
 def _main(argv=None) -> int:
-    p = argparse.ArgumentParser(
+    p = _Parser(
         prog="proxy2model",
         description="Understand more, review less: turn captured web traffic (Burp, Caido, HAR, Logger++) into a "
                     "searchable, evidence-backed model of the application.",
     )
     p.add_argument("--version", action="version", version=f"proxy2model {__version__}")
     p.set_defaults(func=None)
-    subparsers = p.add_subparsers(dest="cmd", metavar="<command>")
+    subparsers = p.add_subparsers(dest="cmd", metavar="<command>", parser_class=_Parser)
 
     class _Sub:                             # every command's --help opens with what it does
         @staticmethod
@@ -186,7 +210,8 @@ def _main(argv=None) -> int:
                     help="name for this app's model (default: from the domain, as browse does; "
                          "'app' for an IP address or localhost)")
     cw.add_argument("--role", type=_name("--role"),
-                    help="tag this crawl with a role; crawls into the same --out/--webapp merge")
+                    help="tag this crawl with a role; crawls into the same --out/--webapp merge "
+                         "(default: anon when no cookie, header, token, login or journey is given)")
     cw.add_argument("--fresh", action="store_true", help="discard previously merged role inputs first")
     cw.add_argument("--scope", action="append",
                     help="extra in-scope hosts (host or host:port; repeatable or comma-separated). "
@@ -263,10 +288,11 @@ def _main(argv=None) -> int:
                    help="a name for this build in the history (shown by `builds`, usable in `diff`)")
     cw.add_argument("--no-screenshot", action="store_true",
                     help="do not capture the start page (an anonymous browser crawl does by default)")
-    cw.add_argument("--osint", action="store_true",
-                    help="also run light external recon on the primary host (off by default)")
+    cw.add_argument("--osint", action=argparse.BooleanOptionalAction, default=None,
+                    help="light external recon on the primary host: DNS, TLS, headers, certificate "
+                         "transparency (on by default for a crawl of a public host)")
     cw.add_argument("--osint-timeout", type=float, default=5.0, metavar="SEC")
-    _archive_flags(cw)
+    _archive_flags(cw, on=True)
     _verbosity(cw)
     cw.set_defaults(func=cmd_crawl)
 
@@ -483,14 +509,16 @@ def _main(argv=None) -> int:
     if argv and argv[0] not in known and not argv[0].startswith("-"):
         if not os.path.exists(argv[0]):
             print(ui.error(f"{argv[0]!r} is not a command or an existing file."), file=sys.stderr)
-            print("run `proxy2model` to list the commands", file=sys.stderr)
+            ui.fail("run `proxy2model` to list the commands")
             return 2
         argv = ["build"] + argv
 
     if not argv or argv[0] in ("-h", "--help"):
         print(overview())
         return 0 if argv else 1
-    args = p.parse_args(argv)
+    args, extra = p.parse_known_args(argv)
+    if extra:                                   # name the command whose flags were wrong, not the root parser
+        (subparsers.choices.get(getattr(args, "cmd", None)) or p).error(f"unrecognized arguments: {' '.join(extra)}")
 
     if getattr(args, "func", None) is None:
         print(overview())

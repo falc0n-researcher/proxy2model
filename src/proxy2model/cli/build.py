@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import urllib.parse
 import re
 import sqlite3
 import sys
@@ -23,6 +24,7 @@ from ..db import store
 from ..export.openapi import to_openapi
 from . import ui
 from .history import _changes_since_previous
+from ..core.table import plural as _plural
 from .common import (
     EXPORTS,
     DEFAULT_INPUT, WriteFailed, name_for_url, _out_flag, _begin_build, _end_build, _set_marker, _init_key, _inputs_dir, _save_input, _stage_input, _drop_if_empty, _clear_inputs, _load_inputs, _scope,
@@ -40,10 +42,10 @@ def _claimed(fn):
             os.makedirs(outdir, exist_ok=True)
             busy = _begin_build(outdir)
         except OSError as e:
-            print(f"could not write outputs to {outdir}: {e}", file=sys.stderr)
+            ui.fail(f"could not write outputs to {outdir}: {e}")
             return 2
         if busy:
-            print(busy, file=sys.stderr)
+            ui.fail(busy)
             return 2
         args._marker, args._mixed = True, False
         try:
@@ -66,7 +68,7 @@ def cmd_build(args) -> int:
             skip_tools=tuple((args.skip_tools or "").split(",")),
             only_tools=tuple((args.only_tools or "").split(","))), stats)
     except WriteFailed as e:
-        print(f"could not write outputs to {outdir}: {e} (the capture itself was not the problem)", file=sys.stderr)
+        ui.fail(f"could not write outputs to {outdir}: {e} (the capture itself was not the problem)")
         return 2
     except (OSError, ValueError, SyntaxError) as e:
         _drop_if_empty(outdir)
@@ -84,7 +86,7 @@ def cmd_build(args) -> int:
                      "Save items → history.xml (keep base64 encoding on).")
         else:
             extra = ""
-        print(f"could not read {args.log}: {e}{extra}", file=sys.stderr)
+        ui.fail(f"could not read {args.log}: {e}{extra}")
         return 2
     if stats.get("tools"):
         mix = ", ".join(f"{t} {n}" for t, n in sorted(stats["tools"].items(), key=lambda kv: -kv[1]))
@@ -102,7 +104,7 @@ def cmd_build(args) -> int:
                   "In Burp: Proxy → HTTP history → select all → right-click → "
                   "Save items → history.xml (keep base64 encoding on).", file=sys.stderr)
         else:
-            print(f"{args.log}: found {stats['items']} item(s) but none could be parsed. "
+            print(f"{args.log}: found {_plural(stats['items'], 'item')} but none could be parsed. "
                   "Check the export is a full Burp 'Save items' XML with base64-encoded "
                   "requests and responses.", file=sys.stderr)
         return 2
@@ -158,7 +160,7 @@ def _write_outputs(args, outdir: str, replace_build: int | None = None, quiet: b
     try:
         picture = _pick_screenshot(args, outdir)
     except (OSError, ValueError) as e:
-        print(f"could not use the screenshot: {e}", file=sys.stderr)
+        ui.fail(f"could not use the screenshot: {e}")
         return 2
 
     batch = Batch()
@@ -277,7 +279,7 @@ def _summary(args, outdir: str, m, stats: dict, merged: list[str]) -> str:
                                                 ui.stat(c["hosts"], "host"), ui.stat(c["parameters"], "param"),
                                                 ui.stat(c["unknowns"], "open question")])
                         + "\n" + " · ".join(found)
-                        + (f"\n{len(unclear)} path(s) in code fit more than one API (see gaps)" if unclear else "")))
+                        + (f"\n{_plural(len(unclear), 'path')} in code {'fits' if len(unclear) == 1 else 'fit'} more than one API (see gaps)" if unclear else "")))
     if m.archive:
         a = m.archive["counts"]
         lines.append(ui.row("archived", (f"{a['ARCHIVED_ONLY']} archived only · {a['ARCHIVED_NOT_FOUND']} archive "
@@ -389,8 +391,13 @@ def _osint_lines(r: dict) -> tuple:
         missing.append("TLS")
     http = r.get("http") or {}
     (got.append(f"HTTP {http['status']}") if http.get("status") else missing.append("HTTP"))
-    subs = (r.get("subdomains") or {}).get("count")
-    (got.append(ui.plural(subs, "subdomain")) if isinstance(subs, int) else missing.append("CT logs"))
+    sd = r.get("subdomains") or {}
+    subs = sd.get("count")
+    if isinstance(subs, int):
+        src = re.search(r"\((.+)\)", sd.get("source") or "")
+        got.append(ui.plural(subs, "subdomain") + (f" ({src.group(1)})" if src else ""))
+    else:
+        missing.append("CT logs" + (f" ({sd['error']})" if sd.get("error") else ""))
     (got.append("RDAP") if r.get("registration") else missing.append("RDAP"))
     lines = [" · ".join(got) or "nothing answered"]
     tech = [t.get("name") for t in r.get("technology") or [] if t.get("name")]
@@ -462,25 +469,49 @@ def _wants_screenshot(args, headers, cookies, journeys, local_storage) -> bool:
                 or any(k.lower() in ("authorization", "cookie") for k in headers))
 
 
+def _is_public_host(host: str) -> bool:
+    """A host public recon can say something about: not loopback, a private or link-local address, or a
+    name reserved for local and test use (localhost, .test, .local, .internal, .example, a bare name)."""
+    import ipaddress
+    host = host.strip("[]").lower()
+    try:
+        ip = ipaddress.ip_address(host)
+        return not (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_unspecified)
+    except ValueError:
+        pass
+    if "." not in host or host == "localhost":
+        return False
+    return not host.endswith((".localhost", ".test", ".local", ".internal", ".example", ".invalid", ".lan",
+                              ".home.arpa"))
+
+
 @_claimed
 def cmd_crawl(args) -> int:
     from ..ingest import crawl as crawl_mod
     from ..ingest.parse import parse_elements
     _init_key()
     if not (args.yes or os.environ.get("PROXY2MODEL_CRAWL_CONSENT") == "1"):
-        print(
+        ui.fail(
             "crawl sends live requests to the target (GET only unless --submit-forms).\n"
             "Only crawl applications you are authorized to test.\n"
             f"  target: {args.url}\n"
-            "Re-run with --yes to confirm you have authorization.", file=sys.stderr)
+            "Re-run with --yes to confirm you have authorization.")
         return 2
     headers = {}
     for h in args.header or []:
         k, sep, v = h.partition(":")
         if not sep or not k.strip():
-            print(f"--header must look like 'Name: value' (got {h!r})", file=sys.stderr)
+            ui.fail(f"--header must look like 'Name: value' (got {h!r})")
             return 2
         headers[k.strip()] = v.strip()
+    if args.role is None and not (args.cookie or args.header or args.auth_login or args.auth_token
+                                  or args.auth_storage or args.local_storage or args.journey):
+        args.role = "anon"                  # no credential of any kind: the crawl is anonymous, so say so
+    public = _is_public_host(urllib.parse.urlsplit(args.url).hostname or "")
+    if args.osint is None:                  # on by default, but asking public services about localhost is noise
+        args.osint = public
+    if args.archive is None:
+        args.archive = public
     cookies = {}
     for c in (args.cookie or "").split(";"):
         k, sep, v = c.strip().partition("=")
@@ -492,10 +523,10 @@ def cmd_crawl(args) -> int:
             with open(auth_body[1:], encoding="utf-8") as f:
                 auth_body = f.read()
         except OSError as e:
-            print(f"could not read {auth_body[1:]}: {e}", file=sys.stderr)
+            ui.fail(f"could not read {auth_body[1:]}: {e}")
             return 2
     if args.auth_login and not auth_body:
-        print("--auth-login needs --auth-body (JSON, or @file)", file=sys.stderr)
+        ui.fail("--auth-login needs --auth-body (JSON, or @file)")
         return 2
     scope = [x.strip() for v in (args.scope or []) for x in v.split(",") if x.strip()]
     from ..ingest import journey as jy
@@ -504,23 +535,23 @@ def cmd_crawl(args) -> int:
         try:
             journeys.append(jy.load(path))
         except jy.JourneyError as e:
-            print(f"journey: {e}", file=sys.stderr)
+            ui.fail(f"journey: {e}")
             return 2
     journey_vars = {}
     for kv in args.var or []:
         k, sep, v = kv.partition("=")
         if not sep or not k:
-            print(f"--var must look like name=value (got {kv!r})", file=sys.stderr)
+            ui.fail(f"--var must look like name=value (got {kv!r})")
             return 2
         journey_vars[k] = v
     if args.journey_only and not journeys:
-        print("--journey-only needs at least one --journey FILE", file=sys.stderr)
+        ui.fail("--journey-only needs at least one --journey FILE")
         return 2
     local_storage = {}
     for kv in args.local_storage or []:
         k, sep, v = kv.partition("=")
         if not sep or not k:
-            print(f"--local-storage must look like key=value (got {kv!r})", file=sys.stderr)
+            ui.fail(f"--local-storage must look like key=value (got {kv!r})")
             return 2
         local_storage[k] = v
     try:
@@ -541,7 +572,7 @@ def cmd_crawl(args) -> int:
             progress=ui.LEVEL == 2)
         crawler = crawl_mod.make_crawler(cfg)
     except ValueError as e:
-        print(f"crawl: {e}", file=sys.stderr)
+        ui.fail(f"crawl: {e}")
         return 2
     browser_mode = bool(getattr(crawler, "chrome", None))
     from . import crawl_view
@@ -561,9 +592,9 @@ def cmd_crawl(args) -> int:
         # Chrome crashed, was closed, or could not start: no traceback; keep what was fetched
         what = "the browser stopped" if browser_mode else "the crawl stopped"
         if not crawler.items:
-            print(ui.stage("fail", "crawl", live.elapsed(), [f"{what} before anything was fetched ({e})"]
+            ui.fail(ui.stage("fail", "crawl", live.elapsed(), [f"{what} before anything was fetched ({e})"]
                            + (["try --headful to watch it, or --browser off for the static crawler"]
-                              if browser_mode else [])), file=sys.stderr)
+                              if browser_mode else [])))
             return 2
         stopped = f"{what} ({e}): building from the {ui.plural(len(crawler.items), 'request')} fetched so far"
         res = crawl_mod.CrawlResult(crawler.items, crawler.stats, crawler.forms, crawler.scope)

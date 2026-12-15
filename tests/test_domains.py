@@ -105,7 +105,7 @@ def test_render_text_no_crash_on_sparse_result():
                           dns={"error": "timeout"}, tls={"error": "refused"},
                           http={"error": "refused"})
     text = osint.render_text(r)
-    assert "OSINT · x.test" in text
+    assert "x.test · OSINT" in text
     assert "nothing here is a vulnerability" in text.lower()
 
 
@@ -167,3 +167,34 @@ def test_context_package_includes_osint_and_extra_rule(tmp_path):
     assert "osint" not in pkg2
     assert not any("OSINT is external recon" in r for r in pkg2["rules"])
     json.dumps(pkg)   # serialisable
+
+
+def test_ct_subdomains_come_from_cert_spotter_with_crtsh_as_the_fallback(monkeypatch):
+    import urllib.error
+    from proxy2model.recon import osint as o
+    calls = []
+
+    def spotter(url, timeout):
+        calls.append(url)
+        if "api.certspotter.com" in url:
+            if "after=" not in url:
+                return [{"id": "10", "dns_names": ["shop.example.com", "*.example.com", "evilexample.com"]}]
+            return []                                         # the next page is empty: done
+        raise AssertionError("crt.sh asked although Cert Spotter answered")
+    monkeypatch.setattr(o, "_get_json", spotter)
+    got = o.collect_subdomains("example.com", 5)
+    assert got["names"] == ["example.com", "shop.example.com"] and got["count"] == 2
+    assert "Cert Spotter" in got["source"] and "after=10" in calls[-1]
+
+    def busy(url, timeout):
+        if "api.certspotter.com" in url:
+            raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, None)
+        return [{"name_value": "a.example.com\nb.example.com"}]
+    monkeypatch.setattr(o, "_get_json", busy)
+    got = o.collect_subdomains("example.com", 5)
+    assert got["count"] == 2 and "crt.sh" in got["source"] and got["fallback"] == "Cert Spotter: HTTP 429"
+
+    def down(url, timeout):
+        raise urllib.error.HTTPError(url, 503, "down", {}, None)
+    monkeypatch.setattr(o, "_get_json", down)
+    assert o.collect_subdomains("example.com", 5)["error"] == "Cert Spotter: HTTP 503; crt.sh: HTTP 503"

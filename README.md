@@ -42,15 +42,20 @@ Record the app once per role (`--role anon`, `--role user`, ...) and ask what th
 
 ```
 $ proxy2model cross-role juiceshop --low anon --high user
-anon vs user: 2 privileged-looking answered 2xx · 3 object reads to test · 2 write requests answered 2xx · 31 untested · 11 enforced · 1 mixed errors
+cross-role · anon vs user: 2 privileged-looking answered 2xx · 3 object reads to test · 2 write requests answered 2xx · 31 untested · 11 enforced · 1 mixed errors
 
-'anon' got 2xx from privileged-looking endpoints (2)  [function-level authorization (OWASP API5)]
-  GET /rest/admin/application-configuration    ev_93, ev_311  anon=[200] user=[200]
-    unknown: whether the low-role response was authorised or a leak · next: compare 'anon' and 'user' response bodies
+'anon' got 2xx from privileged-looking endpoints · 2  [function-level authorization (OWASP API5)]
+  unknown: whether the low-role response was authorised or a leak
+  next: compare 'anon' and 'user' response bodies
+  METHOD  PATH                                   STATUS               EVIDENCE
+  GET     /rest/admin/application-configuration  anon 200 · user 200  ev_93, ev_311
+  GET     /rest/admin/application-version        anon 200 · user 200  ev_92, ev_310
 
-'anon' write requests answered 2xx (state change not shown) (2)  [function-level authorization (OWASP API5)]
-  PUT /api/Products/{id}                       ev_285  anon=[200]
-    unknown: whether 'anon' may PUT here on a record it does not own; a 2xx alone does not show ... · next: ...
+'anon' write requests answered 2xx (state change not shown) · 2  [function-level authorization (OWASP API5)]
+  unknown: whether 'anon' may PUT here on a record it does not own; a 2xx alone does not show that anything was stored
+  METHOD  PATH                STATUS    EVIDENCE
+  PUT     /api/Products/{id}  anon 200  ev_285
+  ...
 ```
 
 Each divergence is named for the question it raises:
@@ -94,9 +99,11 @@ Every build is kept. Capture the app again next week, or as another role, and as
 
 ```
 $ proxy2model diff juiceshop demo-anon demo-user
-  1 new workflow(s) · 18 new · 42 changed · 9 gone
+  1 new workflow · 18 new · 42 changed · 9 gone
+
+NEW WORKFLOWS (connected additions)
   ▸ route /profile  (79 things: 2 routes, 29 endpoints, 45 parameters, 2 auths, 1 role)
-      /profile → /rest/user/change-password → DELETE /api/Addresss/{id} → ...
+      /profile → /rest/user/change-password → DELETE /api/Addresss/{id} → DELETE /api/BasketItems/{id} → …
 ```
 
 New workflows, changed fingerprints and what is gone, each with its requests: drift, never findings.
@@ -158,7 +165,7 @@ proxy2model-out/shop/
 
 A plain build is offline. `crawl`, `browse --active` and `osint` send requests of their own: use
 them only on systems you are authorized to test. `--archive` asks the Wayback Machine about a
-host and never the host itself; what they hold is labelled archived,
+host and never the host itself; what it holds is labelled archived,
 never observed. CI plants fake secrets in the samples and fails if
 one reaches any output. Masked is not anonymous: hostnames, paths and names stay. Read
 [what to check before sharing](https://github.com/falc0n-researcher/proxy2model/blob/main/docs/model.md#-12-what-stays-on-disk-and-what-to-check-before-sharing)

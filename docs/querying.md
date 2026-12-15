@@ -70,11 +70,11 @@ Fields are `req.*`, `resp.*`, `node.*`, `edge.*`. Operators: `eq ne cont ncont l
 ### `//` Graph reach
 
 ```bash
-proxy2model graph shop --reach /api/checkout     # entry point -> ... -> the endpoint, as JSON
+proxy2model graph shop --reach /api/checkout     # entry point -> ... -> the endpoint, as a table per path
 ```
 
 - `--reach NODE`: how a node is reached from an entry point.
-- `--blast NODE` / `--touched-by NODE`: what it affects, or what leads into it.
+- `--blast NODE` / `--touched-by NODE`: what it affects, or what leads into it. Both print a table of nodes by hop; add `--format json` for the raw structure.
 - `--format json|graphml|cypher|reason`: export, or a single package for an AI.
 
 `proxy2model graph shop` alone gives functional areas, trust zones and coupling.
@@ -94,29 +94,38 @@ proxy2model methodology shop [--prompt]             # target-specific plan, or t
 
 #### What changed between builds
 
-Every build is kept in `graph.db`. `diff` compares two of them (by default the last two). Abridged, from the two bundled samples:
+Every build is kept in `graph.db`. `diff` compares two of them (by default the last two). From the two bundled samples, built as `--role user` then `--role admin`:
 
 ```
-shop: build 1 (2026-11-02) → build 2 (2026-11-02)
-  1 new workflow(s) · 0 new · 4 changed · 7 gone · 4 removed workflow(s)
+shop: build 1 (2026-12-15) → build 2 (2026-12-15)
+  1 new workflow · 0 new · 3 changed · 0 gone
 
-NEW WORKFLOWS (connected additions, one line each)
-  ▸ route shop.example.com/admin  (4 things: 1 endpoint, 2 parameters)
-      shop.example.com/admin → POST /api/admin/users → +2 parameters
+NEW WORKFLOWS (connected additions)
+  ▸ route shop.example.com/admin  (5 things: 1 endpoint, 2 parameters, 1 role)
+      shop.example.com/admin → POST /api/admin/users → role: admin → +2 parameters
+      joined to what was already there:
+        FROM                   EDGE             TO
+        POST /api/admin/users  SENT_CREDENTIAL  Authorization: bearer
+        POST /api/admin/users  SENT_CREDENTIAL  session cookie session
+        role: admin            REACHED          GET /api/admin/audit
+      evidence ev_1, ev_2, ev_3, ev_4, ev_5
 
 CHANGED
   ~ GET /api/admin/audit  [endpoint]
-      named in code before, now walked in traffic (* /api/admin/audit → GET /api/admin/audit); code ev_4 in the older build; traffic ev_5
-      ev_5
+      named in code before, now walked in traffic (* /api/admin/audit → GET /api/admin/audit); code ev_9; traffic ev_5
+      evidence ev_5, ev_9
   ~ GET /api/admin/users  [endpoint]
-      statuses 403 → 200
-      ev_3
-
-GONE (not in the newer capture, which does not show the app removed it; evidence is from the older build)
-  - script gtm.js  (2 things: 1 third party)  ev_17
+      statuses +200
+      by role admin: none → 200
+      roles +admin
+      evidence ev_3, ev_19
+  ~ GET /api/me  [endpoint]
+      by role admin: none → 200
+      roles +admin
+      evidence ev_2, ev_9, ev_12
 ```
 
-A new page, the script it loads, the endpoint that script names and its parameters are one line, not a dozen. A path the code named that traffic then reached is one change, with the code and the request cited apart. Gone means not in the newer capture: an export that missed a page looks the same as a feature that was removed. The same capture built twice gives the same files and no drift. `changes` reports the same facts grouped by feature area.
+A new page, the script it loads, the endpoint that script names and its parameters are one workflow, not a dozen lines, with the links that join it to what was already there. A path the code named that traffic then reached is one change, with the code and the request cited apart. Gone means not in the newer capture: an export that missed a page looks the same as a feature that was removed. The same capture built twice gives the same files and no drift. `changes` reports the same facts grouped by feature area.
 
 A build writes every file beside the old one and swaps them in only when all are ready, so stopping it (Ctrl-C, `kill`, a full disk) leaves the last good build. If it stops after `graph.db` took the new build but before the other files did, every command that reads the folder says so until the next build. Only one build at a time can write to a folder. In BQL, `node.first_build` and `node.last_build` (also `first_seen`, `last_seen`) say when a thing first and last appeared. Set `PROXY2MODEL_KEEP_BUILDS=N` to keep only the newest N builds.
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import re
 import urllib.parse
 from collections import Counter
 
@@ -134,7 +136,17 @@ def result(crawler, res, cfg, browser_mode: bool, stopped: str | None) -> tuple[
     notes: list[str] = []
     signed_in = bool(cfg.auth_login or cfg.cookies or cfg.headers or cfg.local_storage or cfg.journeys)
     reached = st.get("states", 0) if browser_mode else st["pages"]
-    if st["requests"] and reached <= 1 and not cfg.journey_only:
+    refused = _refused(res, cfg)
+    if refused:
+        code, title, edge = refused
+        lines.append(_sub("start", f"{code}" + (f" {title}" if title else "")
+                          + (f" from {edge}" if edge else "")))
+        notes.append(f"the start page answered {code}" + (f" ({title})" if title else "")
+                     + (f" from {edge}'s edge, before the app saw the request" if edge else "")
+                     + ": the site refused this client, so nothing behind it could be reached. Bot protection "
+                       "often blocks automated browsers or some networks; ask for this address to be allowed, "
+                       "or record yourself in a browser you drive with browse")
+    elif st["requests"] and reached <= 1 and not cfg.journey_only:
         notes.append("only 1 page " + ("state " if browser_mode else "") + "was reached: "
                      + ("check the sign-in worked, or script the way in with --journey" if signed_in else
                         "this looks like a login wall. Sign in with --auth-login or --cookie, "
@@ -159,3 +171,45 @@ def result(crawler, res, cfg, browser_mode: bool, stopped: str | None) -> tuple[
                         if any("cert" in w.lower() for w, _ in getattr(crawler, "failures", [])) else ""))
     mark = "warn" if stopped or notes or st["errors"] else "ok"
     return mark, lines, notes
+
+
+_EDGES = (("akamaighost", "Akamai"), ("cloudflare", "Cloudflare"), ("incapsula", "Imperva"),
+          ("x-iinfo", "Imperva"), ("awselb", "AWS"), ("cloudfront", "AWS CloudFront"), ("sucuri", "Sucuri"),
+          ("big-ip", "F5"), ("bigip", "F5"), ("fastly", "Fastly"), ("azure", "Azure Front Door"))
+
+
+def _refused(res, cfg) -> tuple[int, str, str] | None:
+    """(status, page title, edge) when the start page answered 401/403/429 or 5xx and nothing answered 2xx/3xx;
+    None otherwise (a site that refuses one page but serves others is not refusing the client)."""
+    items = getattr(res, "items", None) or []
+    if not items or not getattr(cfg, "start", None):
+        return None
+    start = urllib.parse.urlsplit(cfg.start)
+    want = ((start.hostname or "").lower(), start.path or "/")
+    for item in items:
+        try:
+            if 0 < int(item.findtext("status") or 0) < 400:
+                return None
+        except ValueError:
+            continue
+    for item in items:
+        try:
+            path = (item.findtext("path") or "/").split("?")[0] or "/"
+            if ((item.findtext("host") or "").lower(), path) != want:
+                continue
+            code = int(item.findtext("status") or 0)
+        except (ValueError, AttributeError):
+            continue
+        if not (code in (401, 403, 429) or code >= 500):
+            return None
+        raw = item.findtext("response") or ""
+        try:
+            raw = base64.b64decode(raw).decode("latin-1") if (item.find("response").get("base64") == "true") else raw
+        except (ValueError, AttributeError):
+            raw = ""
+        head, _, body = raw.partition("\r\n\r\n")
+        title = re.search(r"<title[^>]*>\s*([^<]{1,60}?)\s*</title>", body, re.I)
+        low = head.lower()
+        edge = next((name for sign, name in _EDGES if sign in low), "")
+        return code, (ui.visible(title.group(1)) if title else ""), edge
+    return None

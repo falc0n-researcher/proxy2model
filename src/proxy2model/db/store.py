@@ -482,11 +482,6 @@ def summary(conn: sqlite3.Connection) -> dict:
     }
 
 
-def latest_osint(conn: sqlite3.Connection) -> dict | None:
-    row = conn.execute("SELECT data FROM osint_runs ORDER BY id DESC LIMIT 1").fetchone()
-    return json.loads(row[0]) if row else None
-
-
 def load_build(conn: sqlite3.Connection, build_id: int | None = None) -> dict | None:
     """A stored model.json-shaped snapshot (latest when build_id is None)."""
     q = ("SELECT model_gz FROM builds WHERE id=?" if build_id is not None

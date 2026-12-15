@@ -52,6 +52,7 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from . import store
+from ..core.table import plural as _plural
 
 DEFAULT_LIMIT = 100
 MAX_LIMIT = 5000
@@ -400,7 +401,7 @@ def run_filter(conn: sqlite3.Connection, text: str, limit: int = DEFAULT_LIMIT) 
             out.append({"id": r["id"], "type": r["type"], "layer": r["layer"],
                         "label": r["label"], "source": r["source"],
                         "state": attrs.get("api_state") or "",
-                        "roles": ",".join(json.loads(r["roles"])),
+                        "roles": ", ".join(json.loads(r["roles"])),
                         "evidence": [f"ev_{i}" for i in _evs(r["ev"])]})
         cols = ["type", "label", "state", "source", "roles", "evidence"]
     else:
@@ -464,7 +465,7 @@ def _walk(conn, nid: str, depth: int, direction: str) -> Result:
            for r in rows]
     word = "downstream of" if direction == "out" else "upstream of"
     return Result("nodes", ["hops", "type", "label", "source"], out,
-                  f"{len(out)} node(s) {word} {_label(conn, nid)} (depth {depth})", len(out))
+                  f"{_plural(len(out), 'node')} {word} {_label(conn, nid)} (depth {depth})", len(out))
 
 
 def _paths(conn, start: str, goal: str | None, limit: int = 3, max_depth: int = 8) -> list[list[dict]]:
@@ -506,7 +507,7 @@ def _paths_result(conn, paths, title: str) -> Result:
                          "edge": hop["edge"], "state": hop["state"],
                          "to": _label(conn, hop["to"]), "evidence": hop["evidence"]})
     return Result("paths", ["path", "hop", "from", "edge", "state", "to", "evidence"], rows,
-                  f"{len(paths)} path(s): {title}" if paths else f"no path: {title}",
+                  f"{_plural(len(paths), 'path')}: {title}" if paths else f"no path: {title}",
                   len(paths))
 
 
@@ -540,7 +541,7 @@ def _provenance(conn, nid: str) -> Result:
                 "SELECT x.* FROM node_evidence ne JOIN exchanges x ON x.id=ne.ev_id "
                 "WHERE ne.node_id=? ORDER BY x.id", (nid,))]
     return Result("table", ["ev", "role", "method", "url", "status", "source"], rows,
-                  f"{len(rows)} request(s) behind {_label(conn, nid)}", len(rows))
+                  f"{_plural(len(rows), 'request')} behind {_label(conn, nid)}", len(rows))
 
 
 def _static_only(conn) -> Result:
@@ -555,7 +556,7 @@ def _static_only(conn) -> Result:
             "SELECT ev_id FROM node_evidence WHERE node_id=? ORDER BY ev_id", (r["id"],))]
         rows.append({"endpoint": r["label"], "named_in": by, "evidence": ev})
     return Result("table", ["endpoint", "named_in", "evidence"], rows,
-                  f"{len(rows)} endpoint(s) in code, never seen in traffic", len(rows))
+                  f"{_plural(len(rows), 'endpoint')} in code, never seen in traffic", len(rows))
 
 
 def _changed_since(conn, ref: str) -> Result:
@@ -598,7 +599,7 @@ def _reaches_privileged(conn, role: str) -> Result:
         via = " → ".join([_label(conn, p[0][0]["from"])] + [_label(conn, h["to"]) for h in p[0]]) if p else ""
         rows.append({"endpoint": r["label"], "statuses": sbr, "via": via, "evidence": ev})
     return Result("table", ["endpoint", "statuses", "via", "evidence"], rows,
-                  f"{len(rows)} privileged-looking endpoint(s) reached as {role}; "
+                  f"{_plural(len(rows), 'privileged-looking endpoint')} reached as {role}; "
                   "check each response was meant for that role", len(rows))
 
 
@@ -627,7 +628,7 @@ def run_query(conn: sqlite3.Connection, text: str, limit: int = DEFAULT_LIMIT) -
                  "next_step": r["next_step"]}
                 for r in conn.execute("SELECT * FROM unknowns ORDER BY id")]
         return Result("table", ["type", "entity", "we_dont_know", "next_step"], rows,
-                      f"{len(rows)} unknown(s)", len(rows))
+                      f"{_plural(len(rows), 'unknown')}", len(rows))
     if verb == "osint":
         return _osint_result(conn, rest or None)
     if verb == "sql":
@@ -637,7 +638,7 @@ def run_query(conn: sqlite3.Connection, text: str, limit: int = DEFAULT_LIMIT) -
             raise BQLError(f"sql: {e}")
         cols = list(rows[0].keys()) if rows else []
         return Result("table", cols, [dict(r) for r in rows[:limit]],
-                      f"{len(rows)} row(s)", len(rows))
+                      f"{_plural(len(rows), 'row')}", len(rows))
     if verb == "provenance":
         if not rest:
             raise BQLError("provenance needs a node")
@@ -673,7 +674,7 @@ def run_query(conn: sqlite3.Connection, text: str, limit: int = DEFAULT_LIMIT) -
         rows = ([dict(r, direction="out") for r in down.rows]
                 + [dict(r, direction="in") for r in up.rows])
         return Result("nodes", ["direction", "hops", "type", "label", "source"], rows,
-                      f"{len(rows)} node(s) within {depth} hop(s) of {_label(conn, nid)}",
+                      f"{_plural(len(rows), 'node')} within {_plural(depth, 'hop')} of {_label(conn, nid)}",
                       len(rows))
     return run_filter(conn, text, limit)
 
@@ -682,21 +683,49 @@ def run_query(conn: sqlite3.Connection, text: str, limit: int = DEFAULT_LIMIT) -
 
 def _cell(v) -> str:
     if isinstance(v, list):
-        return ",".join(map(str, v[:4])) + ("…" if len(v) > 4 else "")
+        return ", ".join(map(str, v[:3])) + (f" +{len(v) - 3}" if len(v) > 3 else "")
     return "" if v is None else str(v)
 
 
-def render_text(res: Result, width: int = 44) -> str:
+_NODE_ID = re.compile(r"^(endpoint|script|route|page|form|host|parameter|cookie|role|third_party|operation|"
+                      r"auth|unknown):(.+)$")
+
+
+def _readable(v: str) -> str:
+    """A node id as a person reads it: `endpoint:GET:host:/a` → `GET /a`, `script:host/x.js` → `/x.js`.
+    Only the text table does this; JSON and the report keep the id."""
+    m = _NODE_ID.match(v)
+    if not m:
+        return v
+    kind, rest = m.groups()
+    if kind == "endpoint":
+        meth, _, tail = rest.partition(":")
+        return f"{meth} {tail.partition(':')[2] or tail}"
+    if kind in ("script", "route", "page", "form") and "/" in rest:
+        return "/" + rest.split("/", 1)[1]
+    return rest
+
+
+def _fit(v: str, w: int) -> str:
+    if len(v) <= w:
+        return v
+    if v.startswith("/") or re.match(r"^[A-Z*]+ /", v):          # a path: keep its end, which names the thing
+        head = v.split("/", 1)[0] + "/" if not v.startswith("/") else "/"
+        return head + "…" + v[-(w - len(head) - 1):]
+    return v[:w - 1] + "…"
+
+
+def render_text(res: Result, width: int = 60) -> str:
     if res.kind == "text":
         return res.note
     lines = []
     if res.rows:
         cols = res.columns
-        cells = [[_cell(r.get(c)) for c in cols] for r in res.rows]
+        cells = [[_readable(_cell(r.get(c))) for c in cols] for r in res.rows]
         widths = [min(max(len(c), *(len(row[i]) for row in cells)), width)
                   for i, c in enumerate(cols)]
         fmt = lambda row: "  ".join(
-            (v if len(v) <= w else v[:w - 1] + "…").ljust(w) for v, w in zip(row, widths)
+            _fit(v, w).ljust(w) for v, w in zip(row, widths)
         ).rstrip()
         lines.append("  " + fmt([c.upper() for c in cols]))       # an UPPERCASE header row, as every table here
         lines.extend("  " + fmt(row) for row in cells)
@@ -716,7 +745,7 @@ def explain_empty(conn: sqlite3.Connection, text: str) -> list[str]:
         if _unquote(value).lower() not in {h.lower() for h in have}:
             lines.append(f"no {what} of type {_unquote(value)!r} in this graph; it has {', '.join(have)}")
     n = conn.execute("SELECT count(*) FROM exchanges").fetchone()[0]
-    lines.append(f"the query is valid; nothing in the {n} captured request(s) matched. That is a gap in observation, "
+    lines.append(f"the query is valid; nothing in the {_plural(n, 'captured request')} matched. That is a gap in observation, "
                  "never a statement about the target")
     return lines
 

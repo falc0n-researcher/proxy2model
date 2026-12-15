@@ -101,7 +101,7 @@ def test_gone_says_absence_is_not_removal_and_cites_the_older_build(tmp_path, ca
 def test_first_and_missing_builds_are_explained(tmp_path, capsys):
     out = str(tmp_path / "out")
     code, _, err = _run(capsys, "builds", "lab", "--out", out)
-    assert code == 2 and "run `proxy2model build` first" in err
+    assert code == 2 and "build it first" in err
     assert main([os.path.join(DATA, "lab.har"), "-w", "lab", "--out", out]) == 0
     for argv in (("diff", "lab"), ("changes", "lab", "--against-build", "previous")):
         code, _, err = _run(capsys, *argv, "--out", out)

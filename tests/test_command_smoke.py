@@ -90,7 +90,7 @@ INVALID = [
     ("bad name", [LAB, "-w", "../x"], "--webapp must be"),
     ("bad lens", [LAB, "--lens", "z"], "invalid choice"),
     ("bad cap", [LAB, "--cap", "0"], "at least 1"),
-    ("no model", ["query", "nosuch", "help"], "run `proxy2model build` first"),
+    ("no model", ["query", "nosuch", "help"], "build it first"),
     ("missing question", ["query", "shop"], "required"),
     ("diff unknown build", ["diff", "shop", "1", "99"], "no build #99"),
     ("cross-role missing flag", ["cross-role", "shop", "--low", "anon"], "required: --high"),

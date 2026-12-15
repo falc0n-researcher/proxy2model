@@ -19,6 +19,7 @@ from collections import Counter
 from . import ask
 from .model import PRIV_RE, TELEMETRY_RE, Model, capture_account, describe_rejected
 from .table import table
+from .table import plural as _plural
 
 
 SOURCE = "Source: Knowledge Graph · Model call: none"
@@ -78,9 +79,9 @@ def _blind(m: Model, code: bool = False, bodies: bool = False) -> list[str]:
     if code:
         for kind, what in (("SCRIPT_NOT_READ", "not read"), ("SCRIPT_PARTIALLY_SCANNED", "only read in part")):
             if count(kind):
-                out.append(f"{count(kind)} script(s) {what}: a path only they name is missing here")
+                out.append(f"{_plural(count(kind), 'script')} {what}: a path only they name is missing here")
         if count("REFERENCE_AMBIGUOUS"):
-            out.append(f"{count('REFERENCE_AMBIGUOUS')} path(s) in code fit more than one endpoint, so none is cited")
+            out.append(f"{_plural(count('REFERENCE_AMBIGUOUS'), 'path')} in code {'fits' if count('REFERENCE_AMBIGUOUS') == 1 else 'fit'} more than one endpoint, so none is cited")
     if bodies:
         out += [f"{k}, so what they hold is missing here" for u in m.unknowns if u.type == "BODIES_NOT_READ"
                 for k in u.we_know]
@@ -153,7 +154,7 @@ def _not_found(m: Model, path: str, method: str | None) -> str:
                     (n.attrs.get("path") or "").startswith(path.rstrip("/") + "/")), key=lambda n: n.label)
     lines = [f"nothing matched: no endpoint or route {method + ' ' if method else ''}{path} in the {m.name} model"]
     if under:
-        lines.append(f"  {len(under)} endpoint(s) under it: {', '.join(n.label for n in under[:5])}"
+        lines.append(f"  {_plural(len(under), 'endpoint')} under it: {', '.join(n.label for n in under[:5])}"
                      + (" …" if len(under) > 5 else ""))
     elif method and _at_path(_endpoints(m), path):
         lines.append(f"  seen with another method: {', '.join(n.label for n in _at_path(_endpoints(m), path))}")
@@ -191,14 +192,6 @@ def _where(e: dict) -> str:
     return f"{src} #{e['item'] + 1}" if "." in src and e.get("item", -1) >= 0 else (src or "—")
 
 
-def _receipt(e: dict) -> str:
-    """`ev_2 403 (lab.har record 2)`"""
-    src = e.get("source") or ""
-    where = f"{src} record {e['item'] + 1}" if "." in src and e.get("item", -1) >= 0 else src
-    role = f" as {e['role']}" if e.get("role") else ""
-    return f"ev_{e['id']} {e.get('status') or '?'}{role}" + (f" ({where})" if where else "")
-
-
 def _endpoint_card(m: Model, n, entries: dict) -> tuple[list[str], list[str]]:
     a, lines, limits = n.attrs, [], []
     lines.append(f"endpoint {n.label}  [{a.get('api_state')}]")
@@ -221,7 +214,7 @@ def _endpoint_card(m: Model, n, entries: dict) -> tuple[list[str], list[str]]:
     if a.get("credentials"):
         lines.append(f"  credentials {', '.join(a['credentials'])}")
     if a.get("anonymous_requests"):
-        lines.append(f"  anonymous   {a['anonymous_requests']} request(s) without credentials")
+        lines.append(f"  anonymous   {_plural(a['anonymous_requests'], 'request')} without credentials")
         limits.append(f"{n.label}: no credential in the capture does not prove anonymous access, an export can drop it")
     params = _params(m, n.id)
     if params:
@@ -258,9 +251,14 @@ def _about_path(m: Model, path: str, method: str | None, want_route: bool) -> st
             limits += lim
             continue
         lines.append(f"route {n.label}")
-        lines += [f"   observed at runtime  {_receipt(entries[i])}" for i in n.evidence[:4] if i in entries]
-        lines += [f"   navigated from {m.nodes[e.src].label}  ev_{e.evidence[0]}" for e in m.edges
+        lines += [f"  navigated from {m.nodes[e.src].label}  ev_{e.evidence[0]}" for e in m.edges
                   if e.dst == n.id and e.type == "NAVIGATES_TO" and e.evidence]
+        seen = [entries[i] for i in n.evidence[:8] if i in entries]
+        if seen:
+            lines.append(f"  requested   {len(n.evidence)} time{'' if len(n.evidence) == 1 else 's'}")
+            lines += table(("evidence", "status", "role", "from"),
+                           ((f"ev_{e['id']}", e.get("status") or "?", e.get("role") or "—", _where(e)) for e in seen),
+                           indent=4)
     if any(n.attrs.get("path_named") for n in hits):
         limits.append("code names this path too, without saying which call it makes")
     real = urllib.parse.urlsplit(path).path.rstrip("/") or "/"
@@ -351,13 +349,15 @@ def _entity_evidence(m: Model, arg: str) -> str:
         return _done(m, [f"nothing matched: no entity matching {arg!r} in the {m.name} model"], _blind(m), none=True)
     by_id = {e["id"]: e for e in m.evidence_log.meta()}
     lines = []
-    for n in hits:
+    for k, n in enumerate(hits):
+        if k:
+            lines.append("")
         lines.append(f"{n.type} {n.label}")
-        for i in n.evidence[:5]:
-            e = by_id.get(i)
-            what = f"{e['method']} {e['host']}{e['path']} -> {e['status']}" if e else ""
-            lines.append(f"  ev_{i}  {what}")
-        if not n.evidence:
+        rows = [(f"ev_{i}", e["method"], e["host"] + e["path"], e.get("status") or "?", _where(e))
+                for i in n.evidence[:5] for e in [by_id.get(i)] if e]
+        if rows:
+            lines += table(("evidence", "method", "url", "status", "from"), rows, cap={2: 80})
+        else:
             lines.append("  no evidence ids recorded")
     return _done(m, lines)
 
@@ -529,9 +529,9 @@ def _shape(m: Model) -> str:
     c = m.counts()
     lines.append(f"{m.name} · model shape · scope {', '.join(m.scope) or '?'}")
     grid = (("APIs", c["endpoints"], "auth", c["auth"]), ("routes", c["routes"], "cookies", c["cookies"]),
-            ("hosts", c["hosts"], "roles", c["roles"]), ("scripts", c["scripts"], "unknowns", c["unknowns"]),
+            ("hosts", c["hosts"], "roles", c["roles"]), ("scripts", c["scripts"], "open questions", c["unknowns"]),
             ("third parties", c["third_parties"], "", ""))
-    lines += [f"  {a:<14}{b:>5}      {x:<9}{'' if y == '' else f'{y:>5}'}".rstrip() for a, b, x, y in grid]
+    lines += [f"  {a:<14}{b:>5}      {x:<15}{'' if y == '' else f'{y:>5}'}".rstrip() for a, b, x, y in grid]
     lines.append(f"  try: proxy2model query {m.name} help")
     return _done(m, lines, _blind(m))
 
@@ -579,22 +579,40 @@ def _archived(m: Model) -> str:
         limits = archive_limits(m) + ["the archives were asked about one host; other hosts of the app are not "
                                       "included"]
         return _done(m, lines, limits)
-    lines = [f"archived surface of {arc.get('host')}: {c.get('templates', 0)} path templates from "
-             f"{c.get('records', 0)} archive records (collected {arc.get('collected_at') or '?'})",
-             "  source: " + "; ".join(f"{name} {s.get('records', 0)} records"
-                                      + (f" (capped at {s['capped']})" if s.get("capped") else "")
-                                      + (f" (failed: {s['error']})" if s.get("error") else "")
-                                      for name, s in (arc.get("sources") or {}).items()),
-             "  archived = a public archive holds it; it is not an observation from this capture"]
-    for st, title in (("ARCHIVED_ONLY", "archived, not in this capture"),
-                      ("ARCHIVED_NOT_FOUND", "archived, every archive record answered 404/410, not in this capture"),
-                      ("ARCHIVED_AND_CAPTURED", "archived and also in this capture")):
-        rows = [t for t in items if t["state"] == st]
-        lines.append(f"  {st:<22} {len(rows):>4}  {title}")
-        for t in rows[:25]:
-            lines.append(_archive_line(t, primary))
-        if len(rows) > 25:
-            lines.append(f"    … {len(rows) - 25} more (context.json `archived`, or the report's History view)")
+    names = {"wayback": "Wayback"}
+    src = "; ".join(f"{s.get('records', 0)} {names.get(k, k)} records"
+                    + (f" (capped at {s['capped']})" if s.get("capped") else "")
+                    + (f" ({names.get(k, k)} failed: {s['error']})" if s.get("error") else "")
+                    for k, s in sources.items())
+    when = (arc.get("collected_at") or "?").replace("T", " ").replace("Z", " UTC")
+    groups = (("ARCHIVED_ONLY", "archived, not in this capture"),
+              ("ARCHIVED_NOT_FOUND", "every archive record answered 404/410, not in this capture"),
+              ("ARCHIVED_AND_CAPTURED", "archived and also in this capture"))
+    by_state = {st: [t for t in items if t["state"] == st] for st, _ in groups}
+    lines = [f"archived surface of {arc.get('host')} · {c.get('templates', 0)} path templates from {src} · "
+             f"asked {when}",
+             "  archived = a public archive holds it; it is not an observation from this capture", ""]
+    lines += table(("state", "templates", "meaning"),
+                   ((st, len(by_state[st]), title) for st, title in groups), right=(1,))
+    shown = 25
+    for st, title in groups:
+        rows = by_state[st]
+        if not rows:
+            continue
+        lines += ["", f"{st} — {title} · {len(rows)}"]
+        lines += table(("id", "path", "kind", "seen", "status", "in_capture"),
+                       ((t["id"],
+                         t["path"] if t["host"] == primary else t["host"] + t["path"],
+                         t["kind"],
+                         (t["first_seen"] or "?") if t["first_seen"] == t["last_seen"]
+                         else f"{t['first_seen'] or '?'} … {t['last_seen'] or '?'}",
+                         " ".join(map(str, t.get("statuses") or [])) or "?",
+                         ", ".join(f"ev_{i}" for i in t["evidence"][:3]) if t.get("evidence") else
+                         ("named in code " + ", ".join(f"ev_{i}" for i in t.get("code_evidence", [])[:2])
+                          if t.get("named_in_code") else "—"))
+                        for t in rows[:shown]), cap={1: 64})
+        if len(rows) > shown:
+            lines.append(f"  … {len(rows) - shown} more (context.json `archived`, or the report's History view)")
     limits = archive_limits(m) + ["the archives were asked about one host; other hosts of the app are not included"]
     return _done(m, lines, limits)
 
@@ -660,7 +678,7 @@ def limitations(m: Model) -> list[str]:
         out.append("traffic is not tagged with roles, so no access can be compared between users")
     static = sum(1 for n in m.nodes.values() if n.type == "endpoint" and n.attrs.get("api_state") == "STATIC_ONLY")
     if static:
-        out.append(f"{static} endpoint(s) are only named in code and were never requested; they are not observed")
+        out.append(f"{_plural(static, 'endpoint')} {'is' if static == 1 else 'are'} only named in code and never requested, so {'it is' if static == 1 else 'they are'} not observed")
     out.append("something missing from this package may have been cut by the cap (see coverage.sections); "
                "something missing from the capture is still not proof it is missing from the application")
     return out

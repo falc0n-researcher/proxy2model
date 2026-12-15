@@ -152,6 +152,8 @@ def _is_sensitive_header(name: str) -> bool:
         return True
     if low.startswith("access-control-"):                # `Allow-Credentials: true` is policy, not a credential
         return False
+    if low.startswith("sec-ch-"):                        # browser client hints (`Sec-CH-UA-Mobile: ?0`), not personal data
+        return False
     return any(h in low for h in SENSITIVE_HEADER_HINTS) or _is_sensitive_param(name)
 
 

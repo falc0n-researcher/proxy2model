@@ -14,6 +14,8 @@ from ..ingest.parse import Exchange, add_stats
 from ..core.model import from_dict
 from ..ingest.redact import set_fingerprint_key
 from ..db import store
+from . import ui
+from ..core.table import plural as _plural
 
 
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -100,8 +102,8 @@ def _init_key() -> None:
         with open(path, "rb") as f:
             set_fingerprint_key(f.read())
     except OSError as e:
-        print(f"warning: no persistent fingerprint key ({e}); fingerprints from "
-              "separate runs will not match", file=sys.stderr)
+        print(ui.warn(f"no persistent fingerprint key ({e}); fingerprints from "
+                      "separate runs will not match"), file=sys.stderr)
 
 
 def _inputs_dir(outdir: str) -> str:
@@ -215,7 +217,7 @@ def _begin_build(outdir: str) -> str | None:
                 except OSError:
                     pass
     if found or swept:
-        print(f"note: an earlier build of this folder was stopped before it finished; removed {swept} file(s) it left",
+        print(f"note: an earlier build of this folder was stopped before it finished; removed {_plural(swept, 'file')} it left",
               file=sys.stderr)
     _set_marker(outdir, "preparing")
     return None
@@ -239,8 +241,8 @@ def _stopped_build_warning(outdir: str) -> None:
     """Said by every command that reads a build: a stopped build may have left graph.db ahead of the rest."""
     found = _read_marker(outdir)
     if found and found.get("stage") == "committing" and not _alive(found["pid"]):
-        print(f"warning: the build started {found.get('started', '?')} stopped while writing; graph.db may hold "
-              "a build the other files do not. Build again to make them agree.", file=sys.stderr)
+        print(ui.warn(f"the build started {found.get('started', '?')} stopped while writing; graph.db may hold "
+                      "a build the other files do not. Build again to make them agree."), file=sys.stderr)
 
 
 def _drop_if_empty(outdir: str) -> None:
@@ -287,8 +289,8 @@ def _load_inputs(outdir: str, plan: dict | None = None) -> tuple[list[Exchange],
                         continue
                     loaded.append(Exchange.from_record(rec))
         except (ValueError, KeyError, TypeError) as e:
-            print(f"warning: skipping unreadable saved input {fn}: {e}\n"
-                  f"  re-run the build for that capture (or use --fresh)", file=sys.stderr)
+            print(ui.warn(f"skipping unreadable saved input {fn}: {e}\n"
+                          f"  re-run the build for that capture (or use --fresh)"), file=sys.stderr)
             continue
         names.append(fn[:-6])
         for ex in loaded:
@@ -319,7 +321,8 @@ def _scope(args) -> list[str] | None:
 def _db_path(args) -> str | None:
     path = os.path.join(args.out, args.webapp, store.DB_NAME)
     if not os.path.exists(path):
-        print(f"no graph database at {path} — run `proxy2model build` first", file=sys.stderr)
+        ui.fail(f"no graph database at {path}\nbuild it first: proxy2model build FILE -w "
+                f"{os.path.basename(os.path.dirname(path)) or 'NAME'}")
         return None
     _stopped_build_warning(os.path.dirname(path))
     return path
@@ -328,7 +331,8 @@ def _db_path(args) -> str | None:
 def _model_path(args) -> str | None:
     path = os.path.join(args.out, args.webapp, "model.json")
     if not os.path.exists(path):
-        print(f"no model at {path} — run `proxy2model build` first", file=sys.stderr)
+        ui.fail(f"no model at {path}\nbuild it first: proxy2model build FILE -w "
+                f"{os.path.basename(os.path.dirname(path)) or 'NAME'}")
         return None
     _stopped_build_warning(os.path.dirname(path))
     return path
@@ -339,6 +343,5 @@ def _reload(path: str):
         with open(path, encoding="utf-8") as f:
             return from_dict(json.load(f))
     except (OSError, ValueError, KeyError, TypeError) as e:
-        print(f"could not load {path}: {e}\nre-run `proxy2model build` to regenerate it.",
-              file=sys.stderr)
+        ui.fail(f"could not load {path}: {e}\nbuild again to regenerate it")
         return None

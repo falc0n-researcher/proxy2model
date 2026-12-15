@@ -160,7 +160,7 @@ def test_an_unclear_reference_is_explained(tmp_path, capsys):
     assert main(["query", "a", "unknowns", "--out", str(tmp_path)]) == 0
     assert main(["query", "a", "code vs runtime", "--out", str(tmp_path)]) == 0
     out = capsys.readouterr().out
-    assert "1 path(s) in code fit more than one API" in out and "REFERENCE_AMBIGUOUS" in out
+    assert "1 path in code fits more than one API" in out and "REFERENCE_AMBIGUOUS" in out
     assert "2 on a path code names" in out
 
 

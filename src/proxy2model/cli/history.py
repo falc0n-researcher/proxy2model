@@ -69,7 +69,7 @@ def cmd_watch(args) -> int:
     import time
     folder = args.folder
     if not os.path.isdir(folder):
-        print(f"watch: {folder} is not a folder", file=sys.stderr)
+        ui.fail(f"watch: {folder} is not a folder")
         return 2
     pats = [p.strip() for p in args.pattern.split(",") if p.strip()]
     outdir = os.path.join(args.out, args.webapp)
@@ -192,7 +192,7 @@ def cmd_builds(args) -> int:
         finally:
             conn.close()
     except (ValueError, sqlite3.Error) as e:
-        print(f"could not read {dbp}: {e}", file=sys.stderr)
+        ui.fail(f"could not read {dbp}: {e}")
         return 2
     from ..core.table import table
     lines = [f"{args.webapp} · {len(rows)} build{'' if len(rows) == 1 else 's'} kept in graph.db"]
@@ -212,7 +212,7 @@ def cmd_diff(args) -> int:
     try:
         conn = store.open_db(dbp)
     except (ValueError, sqlite3.Error) as e:
-        print(f"could not diff: {e}", file=sys.stderr)
+        ui.fail(f"could not diff: {e}")
         return 2
     try:
         b_ref = args.b if args.b is not None else "latest"
@@ -223,8 +223,8 @@ def cmd_diff(args) -> int:
         else:
             older = store.resolve_build(conn, a_ref if args.a is not None else "previous")
         if older == newer:
-            print(f"build #{older} is compared with itself; pick two different builds "
-                  f"(`proxy2model builds {args.webapp}{_out_flag(args)}` lists them)", file=sys.stderr)
+            ui.fail(f"build #{older} is compared with itself; pick two different builds "
+                  f"(`proxy2model builds {args.webapp}{_out_flag(args)}` lists them)")
             return 2
         if older > newer:
             older, newer = newer, older
@@ -232,7 +232,7 @@ def cmd_diff(args) -> int:
         new, nmeta = _snapshot_of(conn, newer)
         d = diffmod.diff_models(old, new, ometa, nmeta, hist=lambda k, key: store.history(conn, k, key))
     except (ValueError, KeyError, TypeError, OSError, sqlite3.Error) as e:
-        print(f"could not diff: {e}", file=sys.stderr)
+        ui.fail(f"could not diff: {e}")
         return 2
     finally:
         conn.close()

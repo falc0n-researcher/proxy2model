@@ -117,8 +117,8 @@ def test_a_question_without_its_subject_says_so(lab, question):
 
 
 def test_a_count_of_none_in_code_says_the_script_was_not_read(lab, miss):
-    assert "1 script(s) not read" in query(miss, "reconcile") and "1 script(s) not read" in query(miss, "list-apis")
-    assert "1 script(s) not read" in query(miss, "provenance /api/reports")       # it is only named in that script
+    assert "1 script not read" in query(miss, "reconcile") and "1 script not read" in query(miss, "list-apis")
+    assert "1 script not read" in query(miss, "provenance /api/reports")       # it is only named in that script
     assert "not read" not in query(lab, "reconcile")
 
 

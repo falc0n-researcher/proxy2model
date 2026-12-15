@@ -1,5 +1,46 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **A crawl needs fewer flags.** `crawl` is anonymous unless a cookie, header, token, login or journey is given,
+  so its role defaults to `anon`; for a public host it runs `--osint` and `--archive` by default (turn them off
+  with `--no-osint` / `--no-archive`). They stay off for localhost, private addresses and `.test`/`.local`
+  names unless asked for. `build` from a file is unchanged and offline: there both stay opt-in.
+
+- **The rest of the terminal output follows the table style.** `query … archived` lists each archive state
+  under a summary table (STATE TEMPLATES MEANING), then ID PATH KIND SEEN STATUS IN_CAPTURE per state;
+  `entity-evidence` and a route's `provenance` list their requests as EVIDENCE STATUS ROLE FROM tables;
+  `osint` prints UPPERCASE sections, dates as YYYY-MM-DD, one TXT record per line and wrapped lists instead
+  of one line hundreds of characters long; `q` shows node ids as names (`/vendor/chart.js`, not
+  `script:host/vendor/chart.js`) and shortens long paths from the front so the file name stays visible.
+- **`graph --reach`, `--blast` and `--touched-by` print tables.** One table per path for `--reach`, one table of
+  nodes by hop for the other two. The JSON these printed before is `--format json`.
+- **Errors look the same everywhere.** Every command's failure is `error: what went wrong` in red, followed by
+  what to run next; a wrong or missing flag names the command and its one-line usage
+  (`usage: proxy2model build LOG [options]`) instead of printing the root usage block.
+- **Counts read as English.** `1 endpoint is …`, `3 files`, `2 paths`, never `endpoint(s)`, in the terminal, the
+  BQL notes and the report's query console alike.
+
+- **Certificate transparency asks Cert Spotter first.** Subdomains come from Cert Spotter (SSLMate's free API,
+  about two seconds, certificates that are still valid, a few pages deep); crt.sh, which is slow and often
+  unavailable, is asked only when Cert Spotter fails. The osint line names the source that answered
+  (`12 subdomains (Cert Spotter)`), and when neither did, why (`no answer  CT logs (Cert Spotter: HTTP 429;
+  crt.sh: HTTP 502)`).
+
+### Fixed
+
+- **Browser client hints were masked as personal data.** `Sec-CH-UA-Mobile: ?0` matched the `mobile` rule for
+  phone numbers and was counted as a masked value on every request; `Sec-CH-*` headers are now left alone.
+  Rebuild a model to drop it from `secrets`.
+- **`gaps` ranks lined up only to #9.** The numbers are padded to the widest rank and each question is set apart.
+
+- **A refused start page read as a login wall.** When the start page answers 401, 403, 429 or 5xx and nothing in
+  the crawl answered normally, the crawl says so: `start  403 Access Denied from Akamai`, with a note that the
+  site refused this client (often bot protection or the network) before the app saw the request. The edge is
+  named from the response headers (Akamai, Cloudflare, Imperva, AWS, F5, Fastly, Sucuri, Azure Front Door).
+
 ## 2.5.0
 
 Answers in the terminal are tables now, archive lookups ask the Wayback Machine only and retry when it is
