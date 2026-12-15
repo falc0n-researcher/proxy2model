@@ -120,6 +120,7 @@ def test_caps_bound_every_source(online):
 
 def test_a_failing_source_is_recorded_not_raised(monkeypatch):
     monkeypatch.delenv("PROXY2MODEL_OFFLINE", raising=False)
+    monkeypatch.setattr(arc, "_sleep", lambda s: None)
 
     def down(url, timeout):
         raise urllib.error.HTTPError(url, 503, "busy", {}, None)
@@ -304,3 +305,63 @@ def test_history_view_and_ask_box_render_in_a_real_browser(tmp_path, online):
         assert page.errors == []
     finally:
         page.close()
+
+
+# ------------------------------------------------------------------ busy archives, asking again --------
+
+def test_a_busy_archive_is_asked_again_and_a_real_answer_is_final(monkeypatch):
+    # Common Crawl answered 504 and then "No Captures found" for the same query: retry the first, not the second
+    monkeypatch.delenv("PROXY2MODEL_OFFLINE", raising=False)
+    monkeypatch.setattr(arc, "_sleep", lambda s: None)
+    answers = iter([urllib.error.HTTPError("u", 504, "Gateway Time-out", {}, None),
+                    ConnectionResetError("closed"), "[]"])
+    calls = []
+
+    def flaky(url, timeout):
+        calls.append(url)
+        a = next(answers)
+        if isinstance(a, Exception):
+            raise a
+        return a
+    monkeypatch.setattr(arc, "_get", flaky)
+    rows, info = arc.fetch_wayback(HOST, cap=10, timeout=1)
+    assert rows == [] and "error" not in info and info["retries"] == 2 and len(calls) == 3
+
+    def gone(url, timeout):
+        calls.append(url)
+        raise urllib.error.HTTPError(url, 404, "No Captures found", {}, None)
+    calls.clear()
+    monkeypatch.setattr(arc, "_get", gone)
+    with pytest.raises(urllib.error.HTTPError):
+        arc._fetch("https://index.commoncrawl.org/x", 1)
+    assert len(calls) == 1                                    # an answer is not retried
+
+
+def test_asking_the_archives_again_updates_the_built_model_without_a_new_capture(tmp_path, online, capsys):
+    out = str(tmp_path / "o")
+    assert main([capture(tmp_path), "-w", "app", "--out", out]) == 0
+    assert main(["query", "app", "archived", "--out", out]) == 0
+    assert "no archive lookup is stored" in capsys.readouterr().out
+    assert main(["osint", HOST, "--archive-only", "--yes", "-w", "app", "--out", out]) == 0
+    capsys.readouterr()
+    assert main(["query", "app", "archived", "--out", out]) == 0
+    assert "/api/Users/{id}" in capsys.readouterr().out       # folded into the model from its saved inputs
+
+
+def test_nothing_archived_is_said_plainly(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("PROXY2MODEL_OFFLINE", raising=False)
+    monkeypatch.setattr(arc, "_sleep", lambda s: None)
+
+    def none(url, timeout):
+        if "collinfo" in url:
+            return _read("archive-cc-collinfo.json")
+        if url.startswith(arc.WAYBACK_CDX):
+            return "[]"
+        raise urllib.error.HTTPError(url, 404, "No Captures found", {}, None)
+    monkeypatch.setattr(arc, "_get", none)
+    out = str(tmp_path / "o")
+    assert main([capture(tmp_path), "-w", "app", "--out", out, "--archive"]) == 0
+    capsys.readouterr()
+    assert main(["query", "app", "archived", "--out", out]) == 0
+    text = capsys.readouterr().out
+    assert f"no public archive holds a URL for {HOST}" in text and "ARCHIVED_ONLY" not in text

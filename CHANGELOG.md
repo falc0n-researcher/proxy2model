@@ -1,6 +1,19 @@
 # Changelog
 
-## 2.4.0
+## Unreleased
+
+### Fixed
+
+- **A busy archive counted as a failure.** Common Crawl and the Wayback Machine often answer 504 or drop the
+  connection and then answer normally seconds later (Common Crawl gave a 504, then "No Captures found", for the
+  same query). A 429, 5xx, dropped connection or timeout is now tried up to 3 times with short waits; a real
+  answer, including "No Captures found", is final.
+- **Asking the archives again meant crawling again.** `osint HOST --archive-only -w NAME --yes` now rebuilds an
+  existing model from its saved inputs, so the fresh answer reaches the report, `context.json` and `query`
+  without a new crawl or export.
+- **`query NAME archived` with nothing archived** printed a table of zeros. It now says what each archive
+  answered ("no public archive holds a URL for HOST", or which one could not be asked) and how to ask again.
+
 
 A terminal that says what the crawl will do, shows it working, and ends with what the result means; and
 models named after the whole host, so two apps on one domain never share one. Every command, option and

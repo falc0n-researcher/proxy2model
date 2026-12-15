@@ -25,6 +25,7 @@ that source, never raised.
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import time
@@ -79,6 +80,35 @@ def _get(url: str, timeout: float) -> str:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read(32 << 20).decode("utf-8", "replace")
+
+
+# The archives are free public services under heavy load: a 504 or a dropped connection is common and
+# usually gone seconds later (Common Crawl answered 504, then "No Captures found", for the same query).
+_RETRY_STATUS = frozenset({429, 500, 502, 503, 504})
+_WAITS = (2.0, 5.0)              # seconds before the 2nd and 3rd try
+_sleep = time.sleep             # tests replace it
+
+
+def _transient(e: Exception) -> bool:
+    if isinstance(e, urllib.error.HTTPError):
+        return e.code in _RETRY_STATUS
+    return isinstance(e, (urllib.error.URLError, http.client.HTTPException, ConnectionError, TimeoutError,
+                          OSError)) and not isinstance(e, Offline)
+
+
+def _fetch(url: str, timeout: float, info: dict | None = None) -> str:
+    """`_get` with up to two more tries when the archive is only busy; a real answer (404 included) is final.
+    `info["retries"]` counts the extra tries, so a result says when the archive was struggling."""
+    for i in range(len(_WAITS) + 1):
+        try:
+            return _get(url, timeout)
+        except Exception as e:
+            if i == len(_WAITS) or not _transient(e):
+                raise
+            if info is not None:
+                info["retries"] = info.get("retries", 0) + 1
+            _sleep(_WAITS[i])
+    raise AssertionError("unreachable")
 
 
 def _err(e: Exception) -> str:
@@ -138,7 +168,7 @@ def fetch_wayback(host: str, *, cap: int = DEFAULT_CAP, timeout: float = DEFAULT
                       ("limit", str(min(PAGE, cap - len(out)))), ("showResumeKey", "true")]
             if resume:
                 params.append(("resumeKey", resume))
-            body = _get(WAYBACK_CDX + "?" + urllib.parse.urlencode(params), timeout)
+            body = _fetch(WAYBACK_CDX + "?" + urllib.parse.urlencode(params), timeout, info)
             info["pages"] += 1
             rows = json.loads(body) if body.strip() else []
             resume = None
@@ -174,9 +204,9 @@ def fetch_wayback(host: str, *, cap: int = DEFAULT_CAP, timeout: float = DEFAULT
 
 # --------------------------------------------------------- common crawl -----
 
-def cc_indexes(timeout: float, n: int) -> list[dict]:
+def cc_indexes(timeout: float, n: int, info: dict | None = None) -> list[dict]:
     """The newest `n` Common Crawl indexes (collinfo.json lists them newest first)."""
-    data = json.loads(_get(CC_COLLINFO, timeout))
+    data = json.loads(_fetch(CC_COLLINFO, timeout, info))
     idx = [d for d in data if isinstance(d, dict) and d.get("id") and d.get("cdx-api")]
     idx.sort(key=lambda d: d["id"], reverse=True)
     return idx[:max(0, n)]
@@ -190,7 +220,7 @@ def fetch_commoncrawl(host: str, *, cap: int = DEFAULT_CAP, timeout: float = DEF
     info: dict = {"fetched_at": _now(), "indexes": []}
     errors = []
     try:
-        for ix in cc_indexes(timeout, indexes):
+        for ix in cc_indexes(timeout, indexes, info):
             if len(out) >= cap:
                 info["capped"] = cap
                 break
@@ -198,7 +228,7 @@ def fetch_commoncrawl(host: str, *, cap: int = DEFAULT_CAP, timeout: float = DEF
             params = [("url", f"{host}/*"), ("output", "json"), ("fl", "url,timestamp,status,mime"),
                       *(("filter", f) for f in _CC_FILTERS), ("limit", str(left))]
             try:
-                body = _get(ix["cdx-api"] + "?" + urllib.parse.urlencode(params), timeout)
+                body = _fetch(ix["cdx-api"] + "?" + urllib.parse.urlencode(params), timeout, info)
             except urllib.error.HTTPError as e:
                 if e.code == 404:                             # "No Captures found": an answer, not a failure
                     info["indexes"].append(ix["id"])

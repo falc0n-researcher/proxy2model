@@ -511,6 +511,27 @@ def _archived(m: Model) -> str:
             f"  proxy2model osint HOST --archive-only -w {m.name} --yes, then build again.", SOURCE])
     c, primary = arc.get("counts") or {}, _primary(m)
     items = arc.get("templates") or []
+    sources = arc.get("sources") or {}
+    failed = {k: s["error"] for k, s in sources.items() if s.get("error")}
+    if not items:                                     # say what the archives answered, not a table of zeros
+        names = {"wayback": "the Wayback Machine", "commoncrawl": "Common Crawl"}
+        said = []
+        for k, s in sources.items():
+            if s.get("error"):
+                said.append(f"{names.get(k, k)} could not be asked ({s['error']})")
+            else:
+                ix = s.get("indexes") or []
+                said.append(f"{names.get(k, k)} holds none" + (f" (indexes {', '.join(ix)})" if ix else ""))
+        lines = [(f"no public archive holds a URL for {arc.get('host')}" if not failed else
+                  f"no archived URL for {arc.get('host')} so far") + f" (asked {arc.get('collected_at') or '?'})",
+                 "  " + "; ".join(said),
+                 "  archived = a public archive holds it; it is not an observation from this capture"]
+        if failed:
+            lines.append(f"  ask again (no new crawl): proxy2model osint {arc.get('host')} --archive-only "
+                         f"-w {m.name} --yes")
+        limits = archive_limits(m) + ["the archives were asked about one host; other hosts of the app are not "
+                                      "included"]
+        return _done(m, lines, limits)
     lines = [f"archived surface of {arc.get('host')}: {c.get('templates', 0)} path templates from "
              f"{c.get('records', 0)} archive records (collected {arc.get('collected_at') or '?'})",
              "  source: " + "; ".join(f"{name} {s.get('records', 0)} records"

@@ -229,9 +229,32 @@ def cmd_osint(args) -> int:
                           f"{dbs['osint_runs']} recon run(s) stored)", file=sys.stderr)
                 except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as e:
                     print(f"could not update graph.db: {e}", file=sys.stderr)
+            if archive_data is not None and _refold(args):
+                return 0
             print("run the build again for this webapp to fold it into "
                   "report.html and context.json.", file=sys.stderr)
     return 0
+
+
+def _refold(args) -> bool:
+    """A model already built for --webapp: rebuild it from its saved inputs, so the new archive.json reaches
+    the report, context.json and query without crawling or exporting again. False when there is none."""
+    import argparse
+    from .build import _claimed, _write_outputs
+    from .common import _inputs_dir
+    outdir = os.path.join(args.out, args.webapp)
+    mp = os.path.join(outdir, "model.json")
+    if not (os.path.exists(mp) and os.path.isdir(_inputs_dir(outdir)) and os.listdir(_inputs_dir(outdir))):
+        return False
+    try:
+        with open(mp, encoding="utf-8") as f:
+            scope = json.load(f).get("scope") or None
+    except (OSError, ValueError):
+        scope = None
+    again = argparse.Namespace(webapp=args.webapp, out=args.out, scope=scope, lens="attention", cap=40,
+                               label="archive refresh", log="saved inputs (archive refresh)")
+    print("", file=sys.stderr)
+    return _claimed(lambda a: _write_outputs(a, os.path.join(a.out, a.webapp)))(again) == 0
 
 
 def _render_reason(rg, m) -> str:
