@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 2.6.1
+
+A crawl no longer flips an app's own settings by following a toggle link.
 
 ### Fixed
 
