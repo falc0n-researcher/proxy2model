@@ -280,3 +280,16 @@ def test_crawl_and_browse_name_the_model_after_the_whole_host():
     assert name_for_url("http://127.0.0.1:3000/") == "127.0.0.1-3000"
     assert name_for_url("http://localhost/") == "localhost"
     assert name_for_url("http://[::1]:8080/") == "ipv6-1-8080"
+
+
+@pytest.mark.parametrize("url,unsafe", [
+    ("/index.php?do=toggle-enforce-ssl&page=home.php", True),      # Mutillidae: flips the session to HTTPS
+    ("/index.php?do=toggle-security&page=home.php", True),
+    ("/settings/toggle_dark_mode", True),
+    ("/admin/enforce-ssl", True),
+    ("/api/feature-toggles", False),                               # a list of toggles is only read
+    ("/products?page=2", False),
+])
+def test_state_toggle_links_count_as_unsafe(url, unsafe):
+    from proxy2model.ingest.crawl import _UNSAFE
+    assert bool(_UNSAFE.search(url)) is unsafe

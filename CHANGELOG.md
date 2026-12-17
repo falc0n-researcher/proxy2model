@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **A crawl no longer follows links that flip a server-side switch.** `toggle-…`/`toggle_…` and `enforce-ssl` in a
+  path or query are now skipped like logout and delete (Mutillidae's `?do=toggle-enforce-ssl` moved the session to
+  HTTPS and ended the crawl), and the browser does not click controls labelled "Enforce SSL" or "Toggle security".
+  A read-only path such as `/api/feature-toggles` is still crawled.
+
 ## 2.6.0
 
 A crawl needs fewer flags, certificate transparency answers in seconds through Cert Spotter, a site that

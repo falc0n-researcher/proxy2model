@@ -76,7 +76,10 @@ def _why(e: BaseException) -> str:
 _UNSAFE = re.compile(
     r"(?i)(log-?out|sign-?out|log-?off|delete|remove|destroy|unsubscribe|deactivate|"
     r"erase|erasure|reset-?db|shutdown|drop|purge|wipe|truncate|factory-?reset|"
-    r"set-?up|install|init-?db|create-?db|database-?reset)")
+    r"set-?up|install|init-?db|create-?db|database-?reset|"
+    # a GET that flips a server-side switch (Mutillidae's ?do=toggle-enforce-ssl moved the
+    # session to HTTPS and ended the crawl); "toggles" as a noun, e.g. /api/feature-toggles, still passes
+    r"toggle[-_]|enforce-?ssl)")
 _STATIC_ASSET = re.compile(r"(?i)\.(?:png|jpe?g|gif|svg|ico|webp|avif|bmp|woff2?|ttf|otf|eot|mp4|webm|mp3|wav|pdf|zip)$")
 _REASONS = {200: "OK", 201: "Created", 204: "No Content", 301: "Moved Permanently", 302: "Found",
             303: "See Other", 304: "Not Modified", 307: "Temporary Redirect", 308: "Permanent Redirect",
