@@ -1,6 +1,6 @@
 """proxy2model — understand more, review less. Captured web traffic in, a searchable, evidence-backed model of
 the application out."""
-__version__ = "2.6.1"
+__version__ = "2.7.0"
 
 import os as _os
 

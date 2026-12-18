@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 2.7.0
+
+`cross-role` compares every page and API endpoint the two roles requested, and an AI agent can see all of a long
+answer.
 
 ### Fixed
 
