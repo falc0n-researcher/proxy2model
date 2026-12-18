@@ -74,3 +74,37 @@ def test_stdio_loop(out):
     replies = [json.loads(x) for x in buf.getvalue().splitlines()]
     assert [r.get("id") for r in replies] == [1, 2, None]
     assert replies[-1]["error"]["code"] == -32700
+
+
+def test_cross_role_says_what_it_cut_and_limit_reaches_it(tmp_path):
+    import xml.sax.saxutils as sx
+
+    def capture(name, paths):
+        rows = "".join(
+            f"<item><url>{sx.escape('https://shop.test' + p)}</url><host>shop.test</host><port>443</port>"
+            f"<protocol>https</protocol><method>GET</method><path>{p}</path><status>200</status><mimetype>JSON</mimetype>"
+            f"<request base64=\"false\"><![CDATA[GET {p} HTTP/1.1\r\nHost: shop.test\r\n\r\n]]></request>"
+            "<response base64=\"false\"><![CDATA[HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{}]]></response>"
+            "</item>" for p in paths)
+        f = tmp_path / name
+        f.write_text(f"<?xml version=\"1.0\"?><items>{rows}</items>")
+        return str(f)
+
+    names = [f"/api/{a}{b}" for a in "bcdfghjk" for b in ("alpha", "bravo", "delta", "gamma", "kappa", "omega", "sigma")][:55]
+    root = str(tmp_path / "out")
+    assert main([capture("u.xml", ["/api/me"]), "-w", "big", "--role", "user", "--out", root]) == 0
+    assert main([capture("a.xml", ["/api/me", *names]), "-w", "big", "--role", "admin", "--out", root]) == 0
+
+    def shown(**kw):
+        err, text = call(root, "cross_role", app="big", low="user", high="admin", **kw)
+        assert not err and "--all" not in text
+        return sum(f" {n} " in text for n in names), text
+
+    n, text = shown()
+    assert n == 50 and "5 more (raise `limit`, up to 1000)" in text
+    assert shown(limit=3)[0] == 3
+    n, text = shown(limit=1000)
+    assert n == 55 and "more (raise" not in text
+    for bad in (0, 1001, True, "9"):
+        err, text = call(root, "cross_role", app="big", low="user", high="admin", limit=bad)
+        assert err and "limit must be 1 to 1000" in text

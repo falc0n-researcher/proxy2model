@@ -114,7 +114,7 @@ Each entry cites one request for every status each role got, and only requests s
 Pages (HTML and other GET resources that are not API endpoints) are compared the same way, in their own sections
 after the endpoints. A path that answered one role as a page and the other as an API is compared once, as the endpoint.
 
-`--json` gives all of it with a `headline` count per intent (pages under `pages`); long sections stop at 10 unless `--all`.
+`--json` gives all of it with a `headline` count per intent (pages under `pages`); long sections stop at 10 unless `--limit N` or `--all`.
 
 ---
 

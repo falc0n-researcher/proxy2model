@@ -37,9 +37,12 @@ TOOLS = [
     {"name": "cross_role", "description": "Authorization hypotheses between two roles: what the lower one reached "
      "that looks privileged, objects it read by id, state it changed, what it never tried, and where it was denied, "
      "for API endpoints and, listed after them, for pages; "
-     "each with the request that shows it and a safe next check.",
+     "each with the request that shows it and a safe next check. The `never tried` and `both roles got 2xx` sections "
+     "stop at `limit` entries and say how many are left: raise it to see them.",
      "inputSchema": {"type": "object", "required": ["app", "low", "high"],
-                     "properties": {"app": _APP, "low": {"type": "string"}, "high": {"type": "string"}}}},
+                     "properties": {"app": _APP, "low": {"type": "string"}, "high": {"type": "string"},
+                                    "limit": {"type": "integer", "minimum": 1, "maximum": 1000,
+                                              "description": "entries in each long section (default 50)"}}}},
     {"name": "builds", "description": "The builds of a model kept in graph.db, to pick two for diff.",
      "inputSchema": {"type": "object", "required": ["app"], "properties": {"app": _APP}}},
     {"name": "diff", "description": "What changed between two builds: new workflows, changed fingerprints, gone things.",
@@ -282,8 +285,11 @@ def call(tool: str, a: dict, root: str) -> tuple[bool, str]:
             raise ToolError("limit must be 1 to 1000")
         argv = ["q", *out, "--limit", str(limit), "--", app, _text(a.get("expression"), "expression")]
     elif tool == "cross_role":
+        limit = a.get("limit", 50)
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 1000:
+            raise ToolError("limit must be 1 to 1000")
         argv = ["cross-role", *out, "--low", _name(a.get("low"), "low"), "--high", _name(a.get("high"), "high"),
-                "--", app]
+                "--limit", str(limit), "--", app]
     elif tool == "builds":
         argv = ["builds", *out, "--", app]
     elif tool == "diff":
@@ -298,6 +304,8 @@ def call(tool: str, a: dict, root: str) -> tuple[bool, str]:
     else:
         raise ToolError(f"unknown tool {tool!r}")
     rc, text = _run(argv)
+    if tool == "cross_role":                        # name the way to the rest that this caller has
+        text = text.replace("more (--limit N or --all, or --json for everything)", "more (raise `limit`, up to 1000)")
     return rc == 0, text or "(no output)"
 
 

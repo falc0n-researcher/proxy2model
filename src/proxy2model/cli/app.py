@@ -319,7 +319,9 @@ def _main(argv=None) -> int:
     cr.add_argument("--high", required=True, type=_name("--high"),
                     help="the more-privileged role (as tagged with --role)")
     cr.add_argument("--json", action="store_true", help="print JSON instead of text")
-    cr.add_argument("--all", action="store_true", help="list every entry (long sections stop at 10)")
+    cr.add_argument("--all", action="store_true", help="list every entry (long sections stop at --limit)")
+    cr.add_argument("--limit", type=_at_least(1, "--limit"), default=10, metavar="N",
+                    help="entries shown in each long section (default: 10)")
     cr.add_argument("--out", default="proxy2model-out",
                     help="output directory used at build time")
     cr.set_defaults(func=cmd_crossrole)

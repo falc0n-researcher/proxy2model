@@ -12,6 +12,9 @@
   no longer leaves the endpoint listed as never tried by it.
 - **Redirects and other errors are no longer left out.** Where the low role got only a 302, 404 or similar and the
   high role got a 2xx, `cross-role` lists it as neither reached nor denied (`low_no_success`).
+- **An AI agent can see every entry of a long `cross_role` section.** The MCP tool stopped at 10 and pointed to `--all`,
+  which an agent cannot pass. It now shows 50, takes a `limit` up to 1000, and says how many entries are left.
+  On the command line, `--limit N` does the same; the default there is still 10.
 
 ## 2.6.1
 

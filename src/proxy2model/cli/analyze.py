@@ -143,10 +143,10 @@ def cmd_crossrole(args) -> int:
                          ", ".join(f"ev_{e}" for e in it["evidence"][:3])) for it in rows), cap={1: 60}):
                     print(line)
             if limit and len(items) > limit:
-                print(f"  … {len(items) - limit} more (--all, or --json for everything)")
+                print(f"  … {len(items) - limit} more (--limit N or --all, or --json for everything)")
             print()
 
-        some = None if args.all else 10
+        some = None if args.all else args.limit
         for res, on in ((result, ""), (pages, "pages · ")):
             show(f"{on}'{lo}' got 2xx from privileged-looking {'pages' if on else 'endpoints'}",
                  res["low_reached_privileged"])
