@@ -42,7 +42,8 @@ Record the app once per role (`--role anon`, `--role user`, ...) and ask what th
 
 ```
 $ proxy2model cross-role juiceshop --low anon --high user
-cross-role · anon vs user: 2 privileged-looking answered 2xx · 3 object reads to test · 2 write requests answered 2xx · 31 untested · 11 enforced · 1 mixed errors
+cross-role · anon vs user: 2 privileged-looking answered 2xx · 3 object reads to test · 2 write requests answered 2xx · 30 untested · 12 enforced · 1 mixed errors · 2 without a 2xx or a denial
+pages: 0 privileged-looking answered 2xx · 0 object reads to test · 1 untested · 0 enforced
 
 'anon' got 2xx from privileged-looking endpoints · 2  [function-level authorization (OWASP API5)]
   unknown: whether the low-role response was authorised or a leak
@@ -68,6 +69,9 @@ Each divergence is named for the question it raises:
 | untested | only the high role ever tried it | replay it as the low role |
 | enforced | every low-role response was 401/403, 2xx for the high | the control every other replay is compared with |
 | mixed errors | 401/403 and other errors (e.g. 500) for the low role, never a 2xx; 2xx for the high | replay it with the same input and see which response is stable |
+| without a 2xx or a denial | only redirects or other errors (302, 404) for the low role; 2xx for the high | see where the redirect leads; a login page is the control working |
+
+Pages are compared the same way as API endpoints, and listed after them.
 
 ---
 

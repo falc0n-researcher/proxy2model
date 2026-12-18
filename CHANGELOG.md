@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **`cross-role` compares pages too.** It looked only at API endpoints and did not say so, so a page that only the
+  high role reached (`/metrics`, `/ftp/quarantine`) was missing from "never tried". Pages now get their own sections
+  and summary line, and a `pages` object in `--json`; the endpoint lists keep their shape. Existing models need no
+  rebuild. The MCP `cross_role` tool gives the same answer.
+- **A path that is a page to one role and an API to the other is compared once.** A login redirect for the low role
+  no longer leaves the endpoint listed as never tried by it.
+- **Redirects and other errors are no longer left out.** Where the low role got only a 302, 404 or similar and the
+  high role got a 2xx, `cross-role` lists it as neither reached nor denied (`low_no_success`).
+
 ## 2.6.1
 
 A crawl no longer flips an app's own settings by following a toggle link.

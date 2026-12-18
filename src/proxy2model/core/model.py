@@ -1097,6 +1097,7 @@ CROSS_ROLE_FAMILY = {
     "high_only": "untested authorization",
     "enforced": "a control: authorization held here",
     "low_mixed_errors": "inconsistent handling: authorization unclear",
+    "low_no_success": "no explicit denial: authorization unclear",
     "shared_same_success": "data exposure between roles (OWASP API3)",
 }
 _OBJECT_KEY = re.compile(r"\{(?:id|uuid|hash|code|token)\}")
@@ -1117,6 +1118,13 @@ def cross_role(m: Model, low: str, high: str) -> dict:
     low_mixed_errors         the low role got 401/403 and other errors (e.g. 500), never a 2xx, where
                              the high role got 2xx: not one consistent denial.
 
+    low_no_success           the low role got only redirects or errors other than 401/403 (e.g. a 302 to
+                             a login page, a 404) where the high role got 2xx.
+
+    `pages` holds the same lists for page routes (HTML and other GET resources that are not API endpoints),
+    with their own `headline`. A path that answered as a page to one role and as an API to the other is
+    compared once, as the endpoint, over the requests of both.
+
     The same endpoint never lands in both low_reached_privileged and enforced. Every entry
     carries `outcome`: what each role got, in words (e.g. "mixed responses"), and its `evidence`
     cites one request for each distinct status each role got, so every outcome it reports is cited.
@@ -1124,8 +1132,10 @@ def cross_role(m: Model, low: str, high: str) -> dict:
 
     Each entry carries `family` (the authorization question), `unknown` and a safe `next` check.
     """
-    high_only, low_priv, shared = [], [], []
-    objects, writes, enforced, mixed_err = [], [], [], []
+    kinds = ("low_reached_privileged", "object_reads", "low_writes", "high_only", "enforced",
+             "low_mixed_errors", "low_no_success", "shared_same_success")
+    apis: dict[str, list] = {k: [] for k in kinds}
+    pages: dict[str, list] = {k: [] for k in kinds if k != "low_writes"}        # a page is only ever read
     meta = {e["id"]: e for e in m.evidence_log.meta()}
     # the script that names an endpoint is evidence of the endpoint, not a request to it: never an outcome
     code_refs: dict[str, set] = {}
@@ -1133,13 +1143,27 @@ def cross_role(m: Model, low: str, high: str) -> dict:
         if e.type == "REFERENCES":
             code_refs.setdefault(e.dst, set()).update(e.evidence)
 
-    def evs(node, first_role):
+    # What each role got for a GET of each path, from the request log: a page node keeps no status per role.
+    gets: dict[tuple, list[int]] = {}
+    for i, e in meta.items():
+        if (e.get("method") or "").upper() in ("GET", "HEAD"):
+            gets.setdefault((e.get("host"), e.get("path")), []).append(i)
+
+    def by_role(ids) -> dict[str, list[int]]:
+        got: dict[str, set] = {}
+        for i in ids:
+            if meta[i].get("role"):
+                got.setdefault(meta[i]["role"], set()).update(
+                    [meta[i]["status"]] if meta[i].get("status") is not None else [])
+        return {role: sorted(st) for role, st in got.items()}
+
+    def evs(node, first_role, ids=None):
         """One request per distinct status per role (first_role's first, so a "low reached privileged"
         line leads with the low role's request), then more of first_role's up to three. Only requests
         sent to this endpoint count: not the code that names it."""
         method = (node.attrs.get("method") or "*").upper()
-        sent = [i for i in node.evidence if i in meta and i not in code_refs.get(node.id, ())
-                and (method == "*" or (meta[i].get("method") or "").upper() == method)]
+        sent = ids or [i for i in node.evidence if i in meta and i not in code_refs.get(node.id, ())
+                       and (method == "*" or (meta[i].get("method") or "").upper() == method)]
         out = []
         for role in (first_role, low, high):
             seen = set()
@@ -1156,73 +1180,84 @@ def cross_role(m: Model, low: str, high: str) -> dict:
         return out or node.evidence[:3]
 
     for node in m.nodes.values():
-        if node.type not in ("endpoint", "operation"):
+        if node.type not in ("endpoint", "operation", "route"):
             continue
-        rl, rh = low in node.roles, high in node.roles
         path = node.attrs.get("path", node.label)
-        sbr = node.attrs.get("status_by_role", {})
-        entry = {"endpoint": node.label, "id": node.id,
-                 "evidence": evs(node, low if rl else high),
+        method = (node.attrs.get("method") or "").upper()
+        host = node.attrs.get("host")
+        page = node.type == "route"
+        if page and f"endpoint:GET:{host}:{path}" in m.nodes:
+            continue                                # compared once, as the endpoint
+        ids = None
+        if page or (node.type == "endpoint" and method == "GET" and f"route:{host}{path}" in m.nodes):
+            ids = gets.get((host, path))
+        sbr = by_role(ids) if ids else node.attrs.get("status_by_role", {})
+        roles = set(sbr) if ids else set(node.roles)
+        rl, rh = low in roles, high in roles
+        if not (rl or rh):
+            continue
+        out = pages if page else apis
+        label = node.label
+        if page:
+            label = ("HEAD " if ids and all((meta[i].get("method") or "").upper() == "HEAD" for i in ids)
+                     else "GET ") + label
+        entry = {"endpoint": label, "id": node.id,
+                 "evidence": evs(node, low if rl else high, ids),
                  "statuses": {r: sbr.get(r, []) for r in (low, high) if r in sbr},
-                 "outcome": {r: outcome(sbr.get(r)) if r in node.roles else "unobserved for this role"
+                 "outcome": {r: outcome(sbr.get(r)) if r in roles else "unobserved for this role"
                              for r in (low, high)}}
         low_ok, high_ok = _ok(sbr.get(low)), _ok(sbr.get(high))
-        method = (node.attrs.get("method") or "").upper()
         tag = lambda kind, **kw: {**entry, "kind": kind, "family": CROSS_ROLE_FAMILY[kind], **kw}
         if rh and not rl:
-            high_only.append(tag("high_only",
-                                 unknown=f"whether '{low}' can reach it",
-                                 next=f"replay as '{low}' and compare with '{high}'"))
+            out["high_only"].append(tag("high_only",
+                unknown=f"whether '{low}' can reach it",
+                next=f"replay as '{low}' and compare with '{high}'"))
         elif rl and low_ok and PRIV_RE.search(path):
-            low_priv.append(tag("low_reached_privileged",
-                                unknown="whether the low-role response was authorised or a leak"
-                                        + (" (it was also denied at times)" if any(
-                                            s in (401, 403) for s in sbr.get(low, [])) else ""),
-                                next=f"compare '{low}' and '{high}' response bodies"))
+            out["low_reached_privileged"].append(tag("low_reached_privileged",
+                unknown="whether the low-role response was authorised or a leak"
+                        + (" (it was also denied at times)" if any(
+                            s in (401, 403) for s in sbr.get(low, [])) else ""),
+                next=f"compare '{low}' and '{high}' response bodies"))
         elif rl and rh and low_ok and high_ok:
-            shared.append(tag("shared_same_success",
-                              unknown="whether both roles see the same data",
-                              next="diff the two responses for role-specific fields"))
+            out["shared_same_success"].append(tag("shared_same_success",
+                unknown="whether both roles see the same data",
+                next="diff the two responses for role-specific fields"))
         if rl and low_ok and method in _WRITE_METHODS:
             on_object = bool(_OBJECT_KEY.search(path))
-            writes.append(tag("low_writes",
-                              unknown=f"whether '{low}' may {method} here" + (" on a record it does not own" if on_object else "")
-                                      + "; a 2xx alone does not show that anything was stored",
-                              next=f"confirm in the app's design that '{low}' may {method} here; if not, "
-                                   f"repeat it as '{low}' on a test record you own"))
+            out["low_writes"].append(tag("low_writes",
+                unknown=f"whether '{low}' may {method} here" + (" on a record it does not own" if on_object else "")
+                        + "; a 2xx alone does not show that anything was stored",
+                next=f"confirm in the app's design that '{low}' may {method} here; if not, "
+                     f"repeat it as '{low}' on a test record you own"))
         elif rl and low_ok and _OBJECT_KEY.search(path):
-            objects.append(tag("object_reads",
-                               unknown=f"whether '{low}' can open an object that belongs to '{high}'",
-                               next=(f"as '{low}', request an id seen in '{high}' traffic" if rh else
-                                     f"as '{low}', request an id that belongs to another test account")
-                                    + "; another account's data coming back is the gap, a 403/404 is the control working"))
+            out["object_reads"].append(tag("object_reads",
+                unknown=f"whether '{low}' can open an object that belongs to '{high}'",
+                next=(f"as '{low}', request an id seen in '{high}' traffic" if rh else
+                      f"as '{low}', request an id that belongs to another test account")
+                     + "; another account's data coming back is the gap, a 403/404 is the control working"))
         low_st = [x for x in sbr.get(low, []) if isinstance(x, int) and x > 0]
         if rl and rh and high_ok and not low_ok and low_st and any(x in (401, 403) for x in low_st) \
                 and not all(x in (401, 403) for x in low_st):
-            mixed_err.append(tag("low_mixed_errors",
-                                 unknown=f"why '{low}' got both a denial and other errors ({', '.join(map(str, sorted(set(low_st))))})",
-                                 next=f"replay as '{low}' with the same input and see which response is stable"))
+            out["low_mixed_errors"].append(tag("low_mixed_errors",
+                unknown=f"why '{low}' got both a denial and other errors ({', '.join(map(str, sorted(set(low_st))))})",
+                next=f"replay as '{low}' with the same input and see which response is stable"))
         elif rl and rh and high_ok and not low_ok and low_st and all(x in (401, 403) for x in low_st):
-            enforced.append(tag("enforced",
-                                unknown="whether every route to this data is guarded the same way",
-                                next=f"use this '{low}' response as the denial to compare other replays with"))
-    key = lambda e: e["endpoint"]
-    for xs in (high_only, low_priv, shared, objects, writes, enforced, mixed_err):
-        xs.sort(key=key)
+            out["enforced"].append(tag("enforced",
+                unknown="whether every route to this data is guarded the same way",
+                next=f"use this '{low}' response as the denial to compare other replays with"))
+        elif rl and rh and high_ok and not low_ok and low_st:
+            out["low_no_success"].append(tag("low_no_success",
+                unknown=f"whether '{low}' was refused or the request failed for another reason",
+                next=f"replay as '{low}' and see where a redirect leads or what the error says; "
+                     "a redirect to login is the control working"))
+    for xs in (*apis.values(), *pages.values()):
+        xs.sort(key=lambda e: e["endpoint"])
     return {"low": low, "high": high,
             "roles_present": sorted(m.roles),
-            "surface": low_priv + high_only,
-            "headline": {"low_reached_privileged": len(low_priv), "object_reads": len(objects),
-                         "low_writes": len(writes), "high_only": len(high_only),
-                         "enforced": len(enforced), "low_mixed_errors": len(mixed_err),
-                         "shared_same_success": len(shared)},
-            "low_reached_privileged": low_priv,
-            "object_reads": objects,
-            "low_writes": writes,
-            "high_only": high_only,
-            "enforced": enforced,
-            "low_mixed_errors": mixed_err,
-            "shared_same_success": shared}
+            "surface": apis["low_reached_privileged"] + apis["high_only"],
+            "headline": {k: len(xs) for k, xs in apis.items()},
+            **apis,
+            "pages": {"headline": {k: len(xs) for k, xs in pages.items()}, **pages}}
 
 
 # ------------------------------------------------------------ serialise -------

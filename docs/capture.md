@@ -106,11 +106,15 @@ that shows it and a safe next check:
 - **untested**: only the high role tried it. Replay it as the low role.
 - **enforced**: every low-role response was 401/403, 2xx for the high. The control to compare other replays with.
 - **mixed errors**: the low role got 401/403 and other errors (e.g. 500), never a 2xx, where the high role got 2xx. Not one consistent denial.
+- **without a 2xx or a denial**: the low role got only redirects or other errors (a 302 to a login page, a 404), where the high role got 2xx.
 
 Each entry cites one request for every status each role got, and only requests sent to that endpoint, never the script that names it.
 - **both got 2xx**: compare what each role was shown.
 
-`--json` gives all of it with a `headline` count per intent; long sections stop at 10 unless `--all`.
+Pages (HTML and other GET resources that are not API endpoints) are compared the same way, in their own sections
+after the endpoints. A path that answered one role as a page and the other as an API is compared once, as the endpoint.
+
+`--json` gives all of it with a `headline` count per intent (pages under `pages`); long sections stop at 10 unless `--all`.
 
 ---
 

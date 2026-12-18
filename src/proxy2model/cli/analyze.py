@@ -111,7 +111,14 @@ def cmd_crossrole(args) -> int:
         print(f"cross-role · {lo} vs {hi}: {h['low_reached_privileged']} privileged-looking answered 2xx · "
               f"{h['object_reads']} object reads to test · {h['low_writes']} write requests answered 2xx · "
               f"{h['high_only']} untested · {h['enforced']} enforced"
-              + (f" · {h['low_mixed_errors']} mixed errors" if h['low_mixed_errors'] else "") + "\n")
+              + (f" · {h['low_mixed_errors']} mixed errors" if h['low_mixed_errors'] else "")
+              + (f" · {h['low_no_success']} without a 2xx or a denial" if h['low_no_success'] else ""))
+        pages = result["pages"]
+        ph = pages["headline"]
+        print(f"pages: {ph['low_reached_privileged']} privileged-looking answered 2xx · "
+              f"{ph['object_reads']} object reads to test · {ph['high_only']} untested · {ph['enforced']} enforced"
+              + (f" · {ph['low_mixed_errors']} mixed errors" if ph['low_mixed_errors'] else "")
+              + (f" · {ph['low_no_success']} without a 2xx or a denial" if ph['low_no_success'] else "") + "\n")
 
         def show(title, items, limit=None):
             if not items:
@@ -139,13 +146,17 @@ def cmd_crossrole(args) -> int:
                 print(f"  … {len(items) - limit} more (--all, or --json for everything)")
             print()
 
-        show(f"'{lo}' got 2xx from privileged-looking endpoints", result["low_reached_privileged"])
-        show(f"'{lo}' read objects by id", result["object_reads"])
-        show(f"'{lo}' write requests answered 2xx (state change not shown)", result["low_writes"])
-        show(f"'{hi}' reached, '{lo}' never tried", result["high_only"], limit=None if args.all else 10)
-        show(f"only 401/403 for '{lo}', 2xx for '{hi}'", result["enforced"])
-        show(f"401/403 and other errors for '{lo}', 2xx for '{hi}'", result["low_mixed_errors"])
-        show("both roles got 2xx", result["shared_same_success"], limit=None if args.all else 10)
+        some = None if args.all else 10
+        for res, on in ((result, ""), (pages, "pages · ")):
+            show(f"{on}'{lo}' got 2xx from privileged-looking {'pages' if on else 'endpoints'}",
+                 res["low_reached_privileged"])
+            show(f"{on}'{lo}' read objects by id", res["object_reads"])
+            show(f"{on}'{lo}' write requests answered 2xx (state change not shown)", res.get("low_writes"))
+            show(f"{on}'{hi}' reached, '{lo}' never tried", res["high_only"], limit=some)
+            show(f"{on}only 401/403 for '{lo}', 2xx for '{hi}'", res["enforced"])
+            show(f"{on}401/403 and other errors for '{lo}', 2xx for '{hi}'", res["low_mixed_errors"])
+            show(f"{on}redirects or other errors for '{lo}', 2xx for '{hi}'", res["low_no_success"])
+            show(f"{on}both roles got 2xx", res["shared_same_success"], limit=some)
         print("note: each is a hypothesis to verify in an authorised session, not a finding.")
     return 0
 

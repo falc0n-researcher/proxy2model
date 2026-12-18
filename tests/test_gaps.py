@@ -639,3 +639,57 @@ def test_a_denial_mixed_with_server_errors_is_not_called_enforced(tmp_path):
     (tmp_path / "b").mkdir()
     _, only = _two_roles(tmp_path / "b", [403, 403])
     assert [e["outcome"]["reader"] for e in only["enforced"]] == ["access denied in capture (403)"]
+
+
+# --------------------------------------------- cross-role over pages --------
+
+def _roles(tmp_path, **captures):
+    out = str(tmp_path / "out")
+    for role, items in captures.items():
+        assert main([export(tmp_path, items, f"{role}.xml"), "-w", "t", "--role", role, "--out", out]) == 0
+    m = from_dict(json.load(open(os.path.join(out, "t", "model.json"))))
+    return out, m, cross_role(m, "user", "admin")
+
+
+def _named(entries):
+    return [e["endpoint"] for e in entries]
+
+
+def test_cross_role_compares_pages(tmp_path, capsys):
+    out, m, r = _roles(
+        tmp_path,
+        user=[item(path="/"), item(path="/admin/panel"), item(path="/orders/7"), item(path="/staff", status=403),
+              item(path="/reports", status=302), item(path="/flaky", status=403), item(path="/flaky", status=500)],
+        admin=[item(path=p) for p in ("/", "/metrics", "/admin/panel", "/staff", "/reports", "/flaky")])
+    p = r["pages"]
+    assert _named(p["high_only"]) == ["GET /metrics"]
+    assert p["high_only"][0]["outcome"] == {"user": "unobserved for this role", "admin": "2xx observed"}
+    assert _named(p["low_reached_privileged"]) == ["GET /admin/panel"]
+    assert _named(p["object_reads"]) == ["GET /orders/{id}"]
+    assert _named(p["enforced"]) == ["GET /staff"]
+    assert _named(p["low_no_success"]) == ["GET /reports"]
+    assert _named(p["low_mixed_errors"]) == ["GET /flaky"]
+    assert _named(p["shared_same_success"]) == ["GET /"]
+    assert p["headline"] == {k: len(v) for k, v in p.items() if k != "headline"}
+    assert all(not v for v in r["headline"].values())             # pages are never counted as endpoints
+    meta = {e["id"]: e for e in m.evidence_log.meta()}
+    cited = {(meta[i]["role"], meta[i]["status"]) for i in p["low_no_success"][0]["evidence"]}
+    assert cited == {("user", 302), ("admin", 200)}
+
+    capsys.readouterr()
+    assert main(["cross-role", "t", "--low", "user", "--high", "admin", "--out", out]) == 0
+    printed = capsys.readouterr().out
+    assert re.search(r"^pages: .*1 untested", printed, re.M) and re.search(r"GET +/metrics", printed)
+
+
+def test_a_path_that_is_a_page_to_one_role_and_an_api_to_the_other_is_compared_once(tmp_path):
+    _, m, r = _roles(
+        tmp_path,
+        user=[item(path="/account/data", status=302), item(path="/export", mime="JSON", resp_body="{}")],
+        admin=[item(path="/account/data", mime="JSON", resp_body="{}"), item(path="/export")])
+    both = [{n.type for n in m.nodes.values() if n.attrs.get("path") == p} for p in ("/account/data", "/export")]
+    assert both == [{"route", "endpoint"}] * 2                    # each really is two nodes
+    assert r["high_only"] == [] and not any(r["pages"]["headline"].values())
+    assert _named(r["low_no_success"]) == ["GET /account/data"]
+    assert r["low_no_success"][0]["statuses"] == {"user": [302], "admin": [200]}
+    assert _named(r["shared_same_success"]) == ["GET /export"]

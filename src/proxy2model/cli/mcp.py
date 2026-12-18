@@ -35,7 +35,8 @@ TOOLS = [
                      "properties": {"app": _APP, "expression": {"type": "string"},
                                     "limit": {"type": "integer", "minimum": 1, "maximum": 1000}}}},
     {"name": "cross_role", "description": "Authorization hypotheses between two roles: what the lower one reached "
-     "that looks privileged, objects it read by id, state it changed, what it never tried, and where it was denied; "
+     "that looks privileged, objects it read by id, state it changed, what it never tried, and where it was denied, "
+     "for API endpoints and, listed after them, for pages; "
      "each with the request that shows it and a safe next check.",
      "inputSchema": {"type": "object", "required": ["app", "low", "high"],
                      "properties": {"app": _APP, "low": {"type": "string"}, "high": {"type": "string"}}}},
@@ -74,7 +75,8 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["app"], "additionalProperties": False,
                      "properties": {"app": _APP, "limit": {"type": "integer", "minimum": 1, "maximum": 500}}}},
     {"name": "auth_matrix", "description": "Endpoint x role: the status families each role got (null = never "
-     "tried), with the cross-role reason. Only observed endpoints. Hypotheses to test, never findings.",
+     "tried), with the cross-role reason. Only observed API endpoints: pages are not in it, cross_role compares those "
+     "too. Hypotheses to test, never findings.",
      "inputSchema": {"type": "object", "required": ["app"], "additionalProperties": False,
                      "properties": {"app": _APP, "flagged_only": {"type": "boolean"},
                                     "limit": {"type": "integer", "minimum": 1, "maximum": 500}}}},
